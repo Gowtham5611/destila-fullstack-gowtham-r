@@ -1,0 +1,49 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-destila}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-destila}
+      POSTGRES_DB: ${POSTGRES_DB:-destila}
+    volumes:
+      - destila_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U destila -d destila"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    environment:
+      DESTILA_DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-destila}:${POSTGRES_PASSWORD:-destila}@postgres:5432/${POSTGRES_DB:-destila}
+      DESTILA_DATA_DIR: /app/data
+      DESTILA_DEFAULT_AS_OF: "2026-12-15"
+      DESTILA_DEFAULT_MONTH: "2026-12"
+    volumes:
+      - ./data:/app/data:ro
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    ports:
+      - "3000:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  destila_pgdata:
