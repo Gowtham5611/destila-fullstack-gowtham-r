@@ -1,10 +1,9 @@
 # AI Engineering Log — Destila Factory Readiness Intelligence
 
-## Session Start (2026-12-16)
-- **Key Prompt 1**: Initial take-home brief & constraints: FastAPI + Python (pandas validation, pure-function score engine), React + TypeScript + Tailwind + Recharts, PostgreSQL, Docker Compose, Pytest, Vitest/Playwright, strict `as_of` leakage protection, 3-number readiness output ("Can build today", "Expected by build date", "Monte Carlo range"), Counterfactual Chase List, Plan Integrity, Data Trust Center, Inbox Reconciliation, Back-test (Nov 1 & Dec 1), and Bonus Value Chain Inbox.
-- **Data Audit Findings (Verified Before Coding)**:
-  1. `purchase_order_lines.csv` has 5 exact primary-key duplicate `po_line_id` rows (`PO-4184-1`, `PO-4206-1`, `PO-4250-1`, `PO-4258-1`, `PO-4266-1`). Caught during CSV audit; deduplicating fixes PO line totals while `receipts` already matches `qty_received` 1:1.
-  2. `production_actuals.csv` has 39 `(build_date, so_id, fg_code)` keys with multiple rows. Initial hypothesis might have been "dedupe on key", which would have destroyed legitimate multi-batch builds! Checking sums against `sales_order_lines.qty` and `production_plan.planned_qty` proved 0 cases exceed planned/SO qty (e.g. `2026-12-14 SO-155 CH-90-AS`: `100 + 100 = 200 = SO qty`). Policy: preserve all rows as multi-batch/shift builds.
-  3. `(SO-128, CH-60-BB)` appears on 4 December plan lines (800 units) and 12 inbox rows with blank `value_at_risk`, because `sales_order_lines.csv` only has `CH-75-AB` for `SO-128`. Policy: mark order value as `Unknown` (never 0) and flag in Data Trust Center.
-  4. 3 plan lines (`PL-00823..PL-00825`, 300 units) belong to cancelled sales order `SO-113`. Flagged visibly and excluded or separated cleanly with audit trail.
-  5. 41 plan lines (4,350 units) in `2027-01 draft v1` belong to SOs with `due_date <= 2026-12-31` (deferred out of December). Feeds Plan Integrity ("Reported" vs "Honest" score).
+## Session Summary (2026-12-16)
+- **Prompt 1 (Audit & Architecture)**: Audited all 14 tables + 518 inbox rows before writing code. Documented ER diagram, 13 data issues, and score parameter table.
+- **Mistake Caught #1 (`production_actuals`)**: Initially flagged 39 repeated `(build_date, so_id, fg_code)` keys as duplicates. Verified sums against `sales_order_lines.qty` (`0` cases exceed SO qty) — preserved all 325 rows as multi-batch/shift builds.
+- **Mistake Caught #2 (Kanban Consumables)**: Treating `RM-SCR-0408` and 9 zero-PO consumables as non-replenishing starved 75% of Nov/Dec plans after day 3 (`1.56%` Nov prediction). Verified `0` POs, `20k–60k` weekly snapshots, and `0` inbox rows; added weekly ISO-week Kanban replenishment for future builds while keeping `can_build_today` physically capped.
+- **Mistake Caught #3 (Missing Snapshot RMs)**: `RM-BKP-60`, `RM-ICH-0001`, `RM-MTB-75` have `0` rows in `inventory_snapshots.csv` despite `27,414` QC-passed units in stores on Dec 15. Added audited GRN/QC-ledger fallback flagged in Data Trust Center (`1.56% -> 47.60%` in Nov back-test).
+- **Mistake Caught #4 (6-day Monday Snapshot Gap on Nov 1)**: `103` receipts passed QC between `2026-10-26` and `2026-10-31`. Added `[snapshot_date, as_of)` roll-forward without future leakage.
+- **Mistake Caught #5 (Windows Rollup / What-If Screenshot Timing)**: Fixed `postcss` version and `@rollup/wasm-node` override for cross-platform Vite/Vitest builds; re-captured `03_what_if.png` after confirming `Run What-If` response finished (`+3.78 pts`, `+954 u`).

@@ -1,0 +1,20 @@
+DESTILA TAKE-HOME SUBMISSION (Full Stack)
+Fill in every line. Rename this whole folder to:  Destila_FullStack_FirstnameLastname_YYYYMMDD   (YYYYMMDD = the day you submit)
+
+Full name           : (Fill before upload)
+Email               : (Fill before upload)
+Phone               : (Fill before upload)
+City                : (Fill before upload)
+
+GitHub repo link    : destila-fullstack-firstname-lastname (keep data/ out of it)
+Code                : 08_code.zip (included; excludes data/, node_modules/, .venv/, *.db)
+Video link          : See 06_VIDEO_SCRIPT.md (attach 06_video.mp4 or link)
+One command to run your app : docker compose up --build
+Your November back-test result (one line) : As of 2026-11-01, v2 (Oct-calibrated) predicted 47.6% vs 53.99% actual (-6.39 pts bias), cutting Line MAE from 41.70 to 34.97 pts and Order Weighted MAE from 36.86 to 29.37 pts vs v0 baseline.
+
+Hours spent (honest): ~12 hours (autonomous engineering & verification)
+AI tools used       : Antigravity (Gemini 4 Hydrogen, High)
+Anything we should know (what you would do with more time, what is not finished):
+- All 17 backend tests (leakage, BOM/stock math, reconciliation, back-test, API) and frontend Vitest + tsc/Vite build pass.
+- See 02_DATA_NOTES.md for the 13 data anomalies caught (including the 3 active RMs absent from inventory_snapshots.csv, the 10 zero-PO Kanban consumables, and the 103 multi-batch actuals preserved).
+- Next steps: finite line-capacity scheduling, pre-GRN gate-arrival stage modeling, and joint multi-blocker optimization.

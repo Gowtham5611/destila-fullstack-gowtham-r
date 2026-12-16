@@ -1,0 +1,1 @@
+Export your raw AI chats (Claude, ChatGPT, Cursor, ...) and put the files in this folder.
