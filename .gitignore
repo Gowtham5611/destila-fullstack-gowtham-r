@@ -25,6 +25,6 @@ dist/
 *.db
 *.sqlite
 *.sqlite3
-08_code.zip
+*.zip
 .DS_Store
 Thumbs.db
