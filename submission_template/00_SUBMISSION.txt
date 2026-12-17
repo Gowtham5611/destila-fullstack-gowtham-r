@@ -1,21 +1,22 @@
 DESTILA TAKE-HOME SUBMISSION (Full Stack)
-Fill in every line. Rename this whole folder to:  Destila_FullStack_FirstnameLastname_YYYYMMDD   (YYYYMMDD = the day you submit)
+Fill in your private details inside the git-ignored submission_private/00_SUBMISSION.txt copy before upload.
 
-Full name           : Gowtham R
-Email               : (Fill before upload)
-Phone               : (Fill before upload)
-City                : (Fill before upload)
+Full name           : (Fill in private copy)
+Email               : (Fill in private copy)
+Phone               : (I will add)
+City                : (Fill in private copy)
 
 GitHub repo link    : https://github.com/Gowtham5611/destila-fullstack-gowtham-r (data/ excluded from git)
-Code                : 08_code.zip (included; excludes data/, .env, node_modules/, .cache/, *.db)
-Video link          : See 06_VIDEO_SCRIPT.md (attach 06_video.mp4 or link)
+Code                : submission_private/08_code.zip (built from clean HEAD; excludes data/, .env, node_modules/, .cache/, *.db)
+Video link          : (I will add)
 One command to run your app : docker compose up --build  (opens http://localhost:8080; use APP_PORT=8090 if 8080 is busy)
-Your November back-test result (one line) : As of 2026-11-01, out-of-sample v2 (Oct-calibrated) predicted 47.60% (10,376) vs 53.99% (11,770) actual (-6.39 pts bias), cutting Day MAE from 20.54 to 18.80 pts and Product MAE from 33.62 to 23.43 pts vs v0 baseline; v1 (33.37 Line MAE) is explicitly flagged as not fully out-of-sample.
+Your November back-test result (one line) : As of 1 Nov, my out-of-sample v2 (calibrated on October only) predicted 47.6% vs 54.0% actual (-6.4 pts). The naive baseline was closer on the headline (55.1%) but worse by day and product (MAE 20.5 vs 18.8 and 33.6 vs 23.4).
 
-Hours spent (honest): ~16 hours (autonomous engineering, hardening, and honesty audit)
-AI tools used       : Antigravity (Gemini 4 Hydrogen, High)
-Anything we should know (what you would do with more time, what is not finished):
-- Verification (freshly run on final commit): 32/32 pytest tests passed in 75.68s (math, zero-leakage, reconciliation, counterfactual equality, Inbox/supplier honesty, Part E differentiators, <300ms cached / <2s cold perf budgets), 4/4 Vitest + WCAG AA contrast tests, ruff/eslint/tsc 0 errors, and Playwright E2E + responsive matrix (390x844, 768x1024, 1366x768, 1920x1080 in light, dark, and system themes at 100% zoom, body >= 16px, table >= 14px, 0 horizontal overflow, 0 console/HTTP errors).
-- Clean-copy Docker Compose verified in 93.29s with ONLY host port 8080 published (nginx -> internal backend + postgres), and 100-VU load test over 21.59s completed 4,016 requests (186.0 RPS, p50 101.5 ms, p95 514.6 ms, 0.0% errors).
-- Honest limits: locally on this Windows machine, host Smart App Control blocks `mypy` and `locust` gevent C extensions, so 100-VU load testing uses `scripts/load_test.py` (`asyncio` + `httpx` across 4 processes) and static typing is verified via `tsc --noEmit` + Pydantic schemas + `ruff`. Pushing to GitHub requires authenticating as `Gowtham5611` (`git push -u origin main`).
-- Next steps: finite production-line capacity constraints for floor bottlenecks (e.g. Nov 60-80% bucket SO-143/SO-145), pre-GRN gate-entry stage modeling, Redis shared cache for multi-node horizontal scaling, and multi-blocker joint optimization.
+Hours spent (honest): (I will enter my own honest hours)
+AI tools used       : Antigravity (confirm exact model name shown in your Antigravity app), Claude, ChatGPT (initial roadmap)
+Anything we should know (honest limits & next steps):
+- Back-test v1 is not fully out-of-sample: weekly Kanban replenishment and missing-snapshot GRN ledger fallback were added after seeing the initial Nov 1 test month; v2 (fitted strictly on October) and Dec 1 are the out-of-sample tests.
+- Naive baseline v0 had lower November monthly bias (+1.07 pts) because opposing line errors cancelled; line-level MAE remains large (34.97 pts in Nov v2, 18.63 pts in Dec v2).
+- Suppliers with 0 deliveries display "No history" and fall back to domestic/import lane averages in risk predictions.
+- Engine models material readiness, not finite factory floor machine/assembly line capacity or pre-GRN gate-entry inventory.
+- Verification & quality gates pass cleanly: ruff, mypy (0 errors in 23 files), pytest (34/34 locally with data/, 32 passed + 2 requires_data skipped in CI on invented fixtures), eslint, tsc, Vitest (4/4), Playwright (390-1920px, light/dark), and 100-VU load test (0.0% errors).

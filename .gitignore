@@ -22,6 +22,7 @@ dist/
 # Env / Local DB / Artifacts
 .env
 .cache/
+submission_private/
 *.db
 *.sqlite
 *.sqlite3
