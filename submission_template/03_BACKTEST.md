@@ -30,13 +30,14 @@ All back-tests enforce strict zero-leakage at the SQL repository layer (`AsOfRep
 
 | Model | Predicted % (Units) | Actual % (Units) | Month Bias | Line MAE | Order Wt MAE | Product MAE | Day MAE |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| **v0** (Baseline Coverage) | 12.75% (1,358) | 32.58% (3,470) | -19.83 pts | 31.31 pts | 21.90 pts | — | — |
-| **v1** (Empirical Risk Model) | 29.25% (3,115) | 32.58% (3,470) | -3.33 pts | **16.20 pts** | **13.14 pts** | — | — |
-| **v2** (Oct+Nov Calibrated) | **33.27% (3,543)** | 32.58% (3,470) | **+0.69 pts** | 18.63 pts | 14.62 pts | 15.16 pts | **6.61 pts** |
+| **v0** (Baseline Coverage) | 57.84% (6,160) | 32.58% (3,470) | +25.26 pts | 27.23 pts | 25.26 pts | 21.63 pts | 25.19 pts |
+| **v1** (Empirical Risk Model) | 29.25% (3,115) | 32.58% (3,470) | -3.33 pts | **16.20 pts** | **13.14 pts** | **15.02 pts** | **6.45 pts** |
+| **v2** (Oct+Nov Calibrated) | **33.27% (3,543)** | 32.58% (3,470) | **+0.69 pts** | 18.63 pts | 14.62 pts | 15.16 pts | 6.61 pts |
 
 ### Honest Assessment of What Improved vs. What Did Not
-- In December, `v2` eliminated monthly bias (`-3.33 -> +0.69 pts`) and calibrated the `60–80%` bucket (`68.4%` vs `70.0%`) and `80–100%` bucket (`97.2%` vs `95.1%`).
-- However, `v2`'s aggressive `gamma = 0.85` slightly increased `Order Weighted MAE` (`13.14 -> 14.62 pts`) and `Line MAE` (`16.20 -> 18.63 pts`) on Dec 1–14 compared to uncalibrated `v1`, because raising mid-range probabilities helped November's full-month catch-up but slightly over-predicted a few early-December stalled orders (`SO-149`, `SO-173`).
+- Compared to `v0` (which optimistically assumed 100% on-time arrival for approved POs and over-predicted Dec 1–14 by **+25.26 pts**, `Day MAE 25.19 pts`), `v1` cut **Line MAE from 27.23 to 16.20 pts**, **Order Weighted MAE from 25.26 to 13.14 pts**, and **Day MAE from 25.19 to 6.45 pts**.
+- Adding Oct+Nov calibration (`v2`) eliminated the monthly bias (`-3.33 -> +0.69 pts`) and calibrated the `60–80%` bucket (`68.4%` vs `70.0%`) and `80–100%` bucket (`97.2%` vs `95.1%`).
+- However, `v2`'s `gamma = 0.85` slightly increased `Order Weighted MAE` (`13.14 -> 14.62 pts`) and `Line MAE` (`16.20 -> 18.63 pts`) on Dec 1–14 compared to uncalibrated `v1`, because sharpening mid-range probabilities helped November's full-month catch-up but slightly over-predicted a few early-December stalled orders (`SO-149`, `SO-173`).
 
 ---
 

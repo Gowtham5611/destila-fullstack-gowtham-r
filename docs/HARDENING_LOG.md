@@ -34,3 +34,10 @@
 3. Executed 100-VU concurrent load test (`scripts/load_test.py --users 100 --procs 4 --duration 20`) matching `scripts/locustfile.py`: `272.3 req/s` (`5,809` requests), `0.0%` errors, overall `14.0 ms` p50 / `101.4 ms` p95 (cached `dashboard` `105.5 ms` p95, `simulate` `91.0 ms` p95), documented honestly in `docs/LOAD_TEST.md`.
 4. Added `.github/workflows/ci.yml`, `backend/pyproject.toml`, and `frontend/eslint.config.js` running `ruff`, `mypy`, `pytest --cov=app`, `eslint`, `tsc --noEmit`, `vitest`, `vite build`, `playwright`, and `docker compose config --quiet`.
 5. Verified locally: `ruff` (0 errors), `eslint` (0 errors/0 warnings), `tsc --noEmit` (0 errors), `vitest` (`4/4`), and `pytest` (`28/28` passed, `92%` statement coverage).
+
+## Priority 5 — Back-Test, Data Trust & Final Documentation
+1. Verified Back-Test side-by-side view (`Nov 1 -> Nov 30` and `Dec 1 -> Dec 14`), `v0 / v1 / v2` out-of-sample calibration (`v2` Oct-fitted: Nov `47.6%` vs `54.0%`, Dec `33.3%` vs `32.6%`), calibration reliability chart, and plain-English failure analysis.
+2. Verified Data Trust & Suppliers view with freshness strip, confidence badge link, all 13 data issues with 3 examples each, and supplier delay/pass-rate table with `Low data (<10)` flags.
+3. Reconciled and updated `README.md`, `submission_template/00_SUBMISSION.txt`, `01_PARAMETERS.md`, `03_BACKTEST.md`, and `04_AI_USAGE.md` to reflect live measured metrics (`500` MC draws, `481/518` inbox match, `28` pytest @ `92%` cov, `100-VU` `272.3 RPS`).
+4. Rebuilt clean `submission_template/08_code.zip` via `git archive` (zero `data/`, `.cache/`, `.db`, or `node_modules/`).
+5. Executed final post-edit verification pass: `ruff`, `eslint`, `tsc --noEmit`, `vitest`, `vite build`, `pytest`, and Playwright smoke matrix across light, dark, and mobile.

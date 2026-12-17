@@ -22,11 +22,14 @@ docker compose up --build
 
 ### Local Dev / Test Commands
 ```bash
-# Backend unit + leakage + math + API tests (17 tests)
-cd backend && pytest tests/ -v
+# Backend unit + leakage + math + reconciliation + perf tests (28 tests, 92% coverage)
+cd backend && pytest tests/ -v --cov=app
 
-# Frontend Vitest smoke test & TypeScript production build
-cd frontend && npm test && npm run build
+# Frontend ESLint, TypeScript check, Vitest smoke suite & production Vite build
+cd frontend && npm run lint && npm run typecheck && npm test && npm run build
+
+# Concurrent 100-user load test (see docs/LOAD_TEST.md)
+python scripts/load_test.py --host http://127.0.0.1:8000 --users 100 --procs 4 --duration 20
 ```
 
 ---
@@ -47,14 +50,14 @@ data/ (read-only CSVs)
   ▼
 [3. Pure Score Engine]  backend/app/engine/ (zero DB/file I/O)
   │  ├── supplier_model.py : Empirical Bayes vendor/lane delay CDF, conditional PO-age survival, Beta IQC pass rate
-  │  ├── readiness.py      : Deterministic stock allocation, Kanban & ledger fallbacks, 400-run truck-correlated MC
-  │  ├── chase.py          : Exact counterfactual re-run per candidate blocker, urgency × recoverability ranking
+  │  ├── readiness.py      : Deterministic stock allocation, Kanban & ledger fallbacks, 500-run vectorized MC
+  │  ├── chase.py          : Incremental counterfactual deltas per blocker (verified == full re-run), urgency × recoverability ranking
   │  ├── backtest.py       : Out-of-sample v0 / v1 / v2 evaluation & prior-month calibration
-  │  └── inbox_reconcile.py: Matches engine shortages against 518 Value Chain Inbox rows
+  │  └── inbox_reconcile.py: Matches engine shortages against 518 Value Chain Inbox rows (481/518 matched at Dec 15)
   ▼
-[4. FastAPI]            backend/app/api/routes.py (OpenAPI @ /docs, /api/* + root aliases)
+[4. FastAPI]            backend/app/api/routes.py (async pre-gzipped SingleFlightCache, OpenAPI @ /docs, /metrics, 272 req/s @ 100 VUs)
   ▼
-[5. React + TS UI]      frontend/src/ (Tailwind + Recharts · Overview, Drill-Down, Chase, What-If, Inbox, Back-Test, Data Trust)
+[5. React + TS UI]      frontend/src/ (TanStack Query, Light/Dark themes, mobile + desktop · Overview, Drill-Down, Chase, What-If, Inbox, Back-Test, Data Trust)
 ```
 
 ---

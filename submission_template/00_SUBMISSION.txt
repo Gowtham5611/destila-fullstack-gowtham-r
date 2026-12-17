@@ -15,6 +15,7 @@ Your November back-test result (one line) : As of 2026-11-01, v2 (Oct-calibrated
 Hours spent (honest): ~12 hours (autonomous engineering & verification)
 AI tools used       : Antigravity (Gemini 4 Hydrogen, High)
 Anything we should know (what you would do with more time, what is not finished):
-- All 17 backend tests (leakage, BOM/stock math, reconciliation, back-test, API) and frontend Vitest + tsc/Vite build pass.
+- All 28 backend tests (92% statement coverage across math, leakage, reconciliation, counterfactual equality, back-test, and perf budgets), 4 frontend Vitest + WCAG AA contrast tests, ESLint/Ruff/tsc checks, and Playwright responsive matrix (390x844, 768x1024, 1366x768, 1920x1080 in light & dark) pass.
+- 100-virtual-user load test achieves 272.3 req/s, 101.4 ms overall p95 (dashboard p95 105.5 ms, cached simulate p95 91.0 ms), and 0.0% error rate (see docs/LOAD_TEST.md and docs/HARDENING_LOG.md).
 - See 02_DATA_NOTES.md for the 13 data anomalies caught (including the 3 active RMs absent from inventory_snapshots.csv, the 10 zero-PO Kanban consumables, and the 103 multi-batch actuals preserved).
-- Next steps: finite line-capacity scheduling, pre-GRN gate-arrival stage modeling, and joint multi-blocker optimization.
+- Next steps: finite line-capacity scheduling, pre-GRN gate-arrival stage modeling, Redis shared cache for multi-node horizontal scaling, and joint multi-blocker optimization.
