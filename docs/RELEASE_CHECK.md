@@ -195,3 +195,25 @@ Linux CI Container (python:3.12-slim, CI=true, NO data/):
 Local Windows Python 3.14 (WITH real data/):
   pytest backend/tests -v -rs: 34 passed in 47.31s
 ```
+
+### GitHub Actions CI Run #2 (`42bb28f`, Run ID `50014192958`)
+```text
+CI_RUN_ID=50014192958 NUMBER=2 STATUS=completed CONCLUSION=success
+job: backend         | conclusion: success (Lint with ruff: success | Type-check with mypy: success | Run pytest: success)
+job: frontend        | conclusion: success (TypeScript typecheck: success | Lint frontend: success | Unit & UI contract tests (Vitest): success | Production Vite build: success)
+job: docker-validate | conclusion: success (Validate docker-compose configuration: success)
+```
+
+## Screenshot Gallery Audit (Part 3 — `1440×900`, 100% Zoom, `< 400 KB`)
+```text
+SCREENSHOT_OK 01_overview.png         130969 bytes (1440x900 light)
+SCREENSHOT_OK 02_chase_list.png       128686 bytes (1440x900 light)
+SCREENSHOT_OK 03_drilldown.png        104406 bytes (1440x900 light)
+SCREENSHOT_OK 04_what_if.png           87998 bytes (1440x900 light)
+SCREENSHOT_OK 05_inbox_ceo.png        114430 bytes (1440x900 light)
+SCREENSHOT_OK 06_backtest.png         118201 bytes (1440x900 light)
+SCREENSHOT_OK 07_trust_suppliers.png  107520 bytes (1440x900 light)
+SCREENSHOT_OK 08_overview_dark.png    138861 bytes (1440x900 dark)
+SCREENSHOT_OK 09_mobile_overview.png   55072 bytes (390x844 light)
+PLAYWRIGHT SMOKE & RESPONSIVE MATRIX PASSED
+```
