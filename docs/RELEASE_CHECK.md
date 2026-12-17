@@ -98,3 +98,15 @@ ruff check: All checks passed!
 pytest backend/tests/test_api.py -v: 5 passed in 15.72s (incl. test_part_e_differentiators)
 npm run lint && npm run typecheck && npm test && npm run build: 0 errors, 4/4 vitest passed, vite built in 17.23s
 ```
+
+## PART F — UI Polish & 100%-Zoom Verification
+1. Font floors & layout: set explicit `16px` body font-size in `frontend/src/index.css`; updated table headers, cells, badges (`StatusBadge.tsx`), and cell sub-labels across `OverviewView.tsx`, `DrilldownView.tsx`, `ChaseListView.tsx`, `BacktestView.tsx`, and `TrustAndSuppliersView.tsx` to `>= 14px` (`text-sm`).
+2. Overview 10-second check at `1366x768` (`deviceScaleFactor: 1`): default landing `as_of=2026-12-15`, `plan=2026-12`; hero sentence, 3 KPI cards, and top 3 chase actions with owners sit cleanly above the fold (`01_overview.png`), with secondary cards below.
+3. Playwright matrix verified light, dark, and system themes + desktop (`1366x768`, `1920x1080`), tablet (`768x1024`), and phone (`390x844`) with zero overflow, zero console/HTTP errors, and fresh 100%-zoom screenshots saved to `docs/screens/` and `submission_template/07_screenshots/`.
+
+### Observed Output
+```text
+npm run lint && npm run typecheck && npm test && npm run build: 0 errors, 4/4 vitest passed, vite built in 18.10s
+PLAYWRIGHT SMOKE & RESPONSIVE MATRIX PASSED (deviceScaleFactor=1, body >= 16px, table th/td >= 14px, 0 horizontal overflow, 0 console/HTTP errors)
+submission_template/07_screenshots: 01_overview.png, 02_chase_list.png, 03_drilldown.png, 04_value_chain_inbox.png, 05_backtest.png, 06_overview_dark.png, 07_mobile_overview_dark.png, 08_mobile_inbox_light.png
+```

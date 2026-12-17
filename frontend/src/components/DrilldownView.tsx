@@ -239,7 +239,7 @@ export function DrilldownView({ asOf, month, dashboard, node, onNavigate }: Prop
                   {/* Desktop Table */}
                   <div className="hidden md:block overflow-x-auto">
                     <table className="w-full text-left text-sm">
-                      <thead className="border-b text-xs uppercase" style={{ borderColor: "var(--border-hair)", color: "var(--text-muted)" }}>
+                      <thead className="border-b text-sm uppercase" style={{ borderColor: "var(--border-hair)", color: "var(--text-muted)" }}>
                         <tr>
                           <th className="py-2 pr-3">Build Date</th>
                           <th className="py-2 pr-3">Order</th>
@@ -262,7 +262,7 @@ export function DrilldownView({ asOf, month, dashboard, node, onNavigate }: Prop
                                 activeLine?.plan_line_id === l.plan_line_id ? "var(--accent-soft)" : undefined,
                             }}
                           >
-                            <td className="py-2.5 pr-3 font-mono text-xs whitespace-nowrap">{l.build_date}</td>
+                            <td className="py-2.5 pr-3 font-mono text-sm whitespace-nowrap">{l.build_date}</td>
                             <td className="py-2.5 pr-3 whitespace-nowrap">
                               <button
                                 type="button"
@@ -320,7 +320,7 @@ export function DrilldownView({ asOf, month, dashboard, node, onNavigate }: Prop
                     </p>
                     <div className="overflow-x-auto">
                       <table className="w-full text-left text-sm">
-                        <thead className="border-b text-xs uppercase" style={{ borderColor: "var(--border-hair)", color: "var(--text-muted)" }}>
+                        <thead className="border-b text-sm uppercase" style={{ borderColor: "var(--border-hair)", color: "var(--text-muted)" }}>
                           <tr>
                             <th className="py-2 pr-3">Part</th>
                             <th className="py-2 pr-3 text-right">Needed</th>
@@ -348,7 +348,7 @@ export function DrilldownView({ asOf, month, dashboard, node, onNavigate }: Prop
                                 >
                                   {p.rm_code}
                                 </button>
-                                <div className="text-xs" style={{ color: "var(--text-muted)" }}>
+                                <div className="text-sm" style={{ color: "var(--text-muted)" }}>
                                   {p.rm_name}
                                 </div>
                               </td>
@@ -356,7 +356,7 @@ export function DrilldownView({ asOf, month, dashboard, node, onNavigate }: Prop
                               <td className="py-2.5 pr-3 text-right tabular-nums">{fmtUnits(p.usable_now)}</td>
                               <td className="py-2.5 pr-3 text-right tabular-nums">{fmtUnits(p.in_iqc_qty)}</td>
                               <td className="py-2.5 pr-3 text-right tabular-nums">{p.incoming_expected.toFixed(1)}</td>
-                              <td className="py-2.5 pr-3 text-xs font-semibold">
+                              <td className="py-2.5 pr-3 text-sm font-semibold">
                                 {p.limiting_factor ? `BOTTLENECK · ${p.stage}` : p.stage}
                               </td>
                               <td className="py-2.5 pr-3 text-sm">{p.owner}</td>
@@ -367,7 +367,7 @@ export function DrilldownView({ asOf, month, dashboard, node, onNavigate }: Prop
                                       key={lk.po_line_id}
                                       type="button"
                                       onClick={() => onNavigate({ level: "po", poId: lk.po_id })}
-                                      className="focus-ring min-h-[32px] rounded px-2 py-0.5 font-mono text-xs text-white"
+                                      className="focus-ring min-h-[32px] rounded px-2 py-0.5 font-mono text-sm text-white"
                                       style={{ backgroundColor: "var(--bg-hero)" }}
                                     >
                                       {lk.po_id}
@@ -418,7 +418,7 @@ export function DrilldownView({ asOf, month, dashboard, node, onNavigate }: Prop
             <h3 className="text-base font-semibold mb-3">Purchase Orders for {query.data.rm_code}</h3>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
-                <thead className="border-b text-xs uppercase" style={{ borderColor: "var(--border-hair)", color: "var(--text-muted)" }}>
+                <thead className="border-b text-sm uppercase" style={{ borderColor: "var(--border-hair)", color: "var(--text-muted)" }}>
                   <tr>
                     <th className="py-2 pr-3">PO</th>
                     <th className="py-2 pr-3">Vendor</th>
@@ -444,12 +444,12 @@ export function DrilldownView({ asOf, month, dashboard, node, onNavigate }: Prop
                         </button>
                       </td>
                       <td className="py-2.5 pr-3">{pl.vendor_name}</td>
-                      <td className="py-2.5 pr-3 font-mono text-xs">{pl.so_id ?? "Free"}</td>
+                      <td className="py-2.5 pr-3 font-mono text-sm">{pl.so_id ?? "Free"}</td>
                       <td className="py-2.5 pr-3 tabular-nums">{pl.promised_date}</td>
                       <td className="py-2.5 pr-3 text-right tabular-nums">{fmtUnits(pl.ordered_qty)}</td>
                       <td className="py-2.5 pr-3 text-right tabular-nums">{fmtUnits(pl.passed_qty)}</td>
                       <td className="py-2.5 pr-3 text-right tabular-nums">{fmtUnits(pl.waiting_iqc_qty)}</td>
-                      <td className="py-2.5 text-xs">{pl.approved_at ? "Approved" : "Awaiting approval"}</td>
+                      <td className="py-2.5 text-sm">{pl.approved_at ? "Approved" : "Awaiting approval"}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -485,7 +485,7 @@ export function DrilldownView({ asOf, month, dashboard, node, onNavigate }: Prop
 
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
-              <thead className="border-b text-xs uppercase" style={{ borderColor: "var(--border-hair)", color: "var(--text-muted)" }}>
+              <thead className="border-b text-sm uppercase" style={{ borderColor: "var(--border-hair)", color: "var(--text-muted)" }}>
                 <tr>
                   <th className="py-2 pr-3">Line</th>
                   <th className="py-2 pr-3">Part</th>
@@ -500,7 +500,7 @@ export function DrilldownView({ asOf, month, dashboard, node, onNavigate }: Prop
               <tbody className="divide-y" style={{ borderColor: "var(--border-hair)" }}>
                 {query.data.lines.map((l: any) => (
                   <tr key={l.po_line_id}>
-                    <td className="py-2.5 pr-3 font-mono text-xs">{l.po_line_id}</td>
+                    <td className="py-2.5 pr-3 font-mono text-sm">{l.po_line_id}</td>
                     <td className="py-2.5 pr-3">
                       <button
                         type="button"
@@ -510,7 +510,7 @@ export function DrilldownView({ asOf, month, dashboard, node, onNavigate }: Prop
                       >
                         {l.rm_code}
                       </button>
-                      <div className="text-xs" style={{ color: "var(--text-muted)" }}>{l.rm_name}</div>
+                      <div className="text-sm" style={{ color: "var(--text-muted)" }}>{l.rm_name}</div>
                     </td>
                     <td className="py-2.5 pr-3 tabular-nums">{l.promised_date}</td>
                     <td className="py-2.5 pr-3 text-right tabular-nums">

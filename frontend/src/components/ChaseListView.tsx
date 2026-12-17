@@ -351,7 +351,7 @@ export function ChaseListView({ asOf, month, onSendToSim, onInspectOrder, onInsp
             {/* Desktop Table */}
             <div className="mt-4 hidden md:block overflow-x-auto">
               <table className="w-full text-left text-sm">
-                <thead className="border-b text-xs uppercase" style={{ borderColor: "var(--border-hair)", color: "var(--text-muted)" }}>
+                <thead className="border-b text-sm uppercase" style={{ borderColor: "var(--border-hair)", color: "var(--text-muted)" }}>
                   <tr>
                     <th className="py-2.5 pr-3">Rank</th>
                     <th className="py-2.5 pr-3">Action</th>
@@ -371,7 +371,7 @@ export function ChaseListView({ asOf, month, onSendToSim, onInspectOrder, onInsp
                       <td className="py-3 pr-3 font-mono font-bold">#{a.rank}</td>
                       <td className="py-3 pr-3">
                         <span
-                          className="inline-block rounded-md px-2 py-0.5 text-xs font-semibold text-white"
+                          className="inline-block rounded-md px-2 py-0.5 text-sm font-semibold text-white"
                           style={{ backgroundColor: "var(--bg-hero)" }}
                         >
                           {plainActionType(a.action_type)}
@@ -383,19 +383,19 @@ export function ChaseListView({ asOf, month, onSendToSim, onInspectOrder, onInsp
                               key={so}
                               type="button"
                               onClick={() => onInspectOrder(so)}
-                              className="focus-ring surface-subtle rounded px-1.5 py-0.5 font-mono text-xs hover:underline"
+                              className="focus-ring surface-subtle rounded px-1.5 py-0.5 font-mono text-sm hover:underline"
                             >
                               {so}
                             </button>
                           ))}
                           {a.affected_orders.length > 4 && (
-                            <span className="text-xs" style={{ color: "var(--text-muted)" }}>
+                            <span className="text-sm" style={{ color: "var(--text-muted)" }}>
                               +{a.affected_orders.length - 4} more
                             </span>
                           )}
                         </div>
                       </td>
-                      <td className="py-3 pr-3 text-xs">
+                      <td className="py-3 pr-3 text-sm">
                         {a.rm_code && <div className="font-mono">{a.rm_code}</div>}
                         {a.po_id && (
                           <button
@@ -411,7 +411,7 @@ export function ChaseListView({ asOf, month, onSendToSim, onInspectOrder, onInsp
                       </td>
                       <td className="py-3 pr-3">
                         <div className="font-semibold">{a.owner}</div>
-                        <div className="text-xs" style={{ color: "var(--text-muted)" }}>{a.owner_role}</div>
+                        <div className="text-sm" style={{ color: "var(--text-muted)" }}>{a.owner_role}</div>
                       </td>
                       <td className="py-3 pr-3 text-right tabular-nums">{a.days_stuck}d</td>
                       <td className="py-3 pr-3 text-right font-bold tabular-nums" style={{ color: "var(--accent-text)" }}>

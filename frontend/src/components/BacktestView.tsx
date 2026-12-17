@@ -31,7 +31,7 @@ function BacktestPanel({ title, bt, verdict }: { title: string; bt: any; verdict
       </div>
       <div className="overflow-x-auto">
         <table className="w-full text-left text-sm">
-          <thead className="border-b text-xs uppercase" style={{ borderColor: "var(--border-hair)", color: "var(--text-muted)" }}>
+          <thead className="border-b text-sm uppercase" style={{ borderColor: "var(--border-hair)", color: "var(--text-muted)" }}>
             <tr>
               <th className="py-2 pr-2">Model</th>
               <th className="py-2 pr-2 text-right">Pred</th>
@@ -47,7 +47,7 @@ function BacktestPanel({ title, bt, verdict }: { title: string; bt: any; verdict
               <tr key={m.model_name}>
                 <td className="py-2.5 pr-2">
                   <div className="font-semibold text-sm">{m.model_name}</div>
-                  <div className="text-xs" style={{ color: "var(--text-muted)" }}>{m.description}</div>
+                  <div className="text-sm" style={{ color: "var(--text-muted)" }}>{m.description}</div>
                 </td>
                 <td className="py-2.5 pr-2 text-right font-semibold tabular-nums whitespace-nowrap">
                   {m.predicted_pct.toFixed(1)}% ({fmtUnits(m.predicted_units)})
@@ -77,7 +77,7 @@ function BacktestPanel({ title, bt, verdict }: { title: string; bt: any; verdict
           Largest Order Misses (v2 Calibrated)
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
+          <table className="w-full text-left text-sm">
             <thead className="border-b uppercase" style={{ borderColor: "var(--border-hair)", color: "var(--text-muted)" }}>
               <tr>
                 <th className="py-1.5 pr-2">Order</th>
@@ -231,7 +231,7 @@ export function BacktestView({ asOf }: { asOf: string }) {
         {/* Bucket Line Counts + 60-80% Explanation */}
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
-            <thead className="border-b text-xs uppercase" style={{ borderColor: "var(--border-hair)", color: "var(--text-muted)" }}>
+            <thead className="border-b text-sm uppercase" style={{ borderColor: "var(--border-hair)", color: "var(--text-muted)" }}>
               <tr>
                 <th className="py-2 pr-3">Bucket</th>
                 <th className="py-2 pr-3 text-right">Nov v1 (n)</th>

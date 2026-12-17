@@ -527,7 +527,7 @@ export function OverviewView({
         <div className="hidden md:block overflow-x-auto">
           {subTab === "orders" && (
             <table className="w-full text-left text-sm">
-              <thead className="border-b text-xs uppercase" style={{ borderColor: "var(--border-hair)", color: "var(--text-muted)" }}>
+              <thead className="border-b text-sm uppercase" style={{ borderColor: "var(--border-hair)", color: "var(--text-muted)" }}>
                 <tr>
                   <th className="py-2.5 pr-3">Order</th>
                   <th className="py-2.5 pr-3">Customer</th>
@@ -571,7 +571,7 @@ export function OverviewView({
                           {o.safe_to_promise_date}
                         </span>
                       ) : (
-                        <span className="text-xs" style={{ color: "var(--text-muted)" }}>
+                        <span className="text-sm" style={{ color: "var(--text-muted)" }}>
                           {o.safe_to_promise_note || "Uncertain"}
                         </span>
                       )}
@@ -595,7 +595,7 @@ export function OverviewView({
 
           {subTab === "products" && (
             <table className="w-full text-left text-sm">
-              <thead className="border-b text-xs uppercase" style={{ borderColor: "var(--border-hair)", color: "var(--text-muted)" }}>
+              <thead className="border-b text-sm uppercase" style={{ borderColor: "var(--border-hair)", color: "var(--text-muted)" }}>
                 <tr>
                   <th className="py-2.5 pr-3">Product</th>
                   <th className="py-2.5 pr-3">Name</th>
@@ -614,7 +614,7 @@ export function OverviewView({
                       {p.fg_code}
                     </td>
                     <td className="py-3 pr-3">{p.fg_name}</td>
-                    <td className="py-3 pr-3 text-xs">{p.bom_approved ? "Approved" : "Pending"}</td>
+                    <td className="py-3 pr-3 text-sm">{p.bom_approved ? "Approved" : "Pending"}</td>
                     <td className="py-3 pr-3 text-right tabular-nums whitespace-nowrap">{fmtUnits(p.metrics.planned_units)}</td>
                     <td className="py-3 pr-3 text-right font-semibold tabular-nums whitespace-nowrap">{fmtUnits(p.metrics.expected_units)}</td>
                     <td className="py-3 pr-3 text-right tabular-nums whitespace-nowrap">{fmtInr(p.metrics.value_at_risk_inr)}</td>
@@ -637,7 +637,7 @@ export function OverviewView({
 
           {subTab === "days" && (
             <table className="w-full text-left text-sm">
-              <thead className="border-b text-xs uppercase" style={{ borderColor: "var(--border-hair)", color: "var(--text-muted)" }}>
+              <thead className="border-b text-sm uppercase" style={{ borderColor: "var(--border-hair)", color: "var(--text-muted)" }}>
                 <tr>
                   <th className="py-2.5 pr-3">Build Date</th>
                   <th className="py-2.5 pr-3">Period</th>
@@ -654,10 +654,10 @@ export function OverviewView({
                     <td className="py-3 pr-3 font-mono font-semibold whitespace-nowrap" style={{ color: "var(--accent-text)" }}>
                       {d.build_date}
                     </td>
-                    <td className="py-3 pr-3 text-xs">{d.is_past ? "Past (Actual)" : "Future (Forecast)"}</td>
+                    <td className="py-3 pr-3 text-sm">{d.is_past ? "Past (Actual)" : "Future (Forecast)"}</td>
                     <td className="py-3 pr-3 text-right tabular-nums whitespace-nowrap">{fmtUnits(d.metrics.planned_units)}</td>
                     <td className="py-3 pr-3 text-right font-semibold tabular-nums whitespace-nowrap">{fmtUnits(d.metrics.expected_units)}</td>
-                    <td className="py-3 pr-3 text-right text-xs tabular-nums whitespace-nowrap">
+                    <td className="py-3 pr-3 text-right text-sm tabular-nums whitespace-nowrap">
                       {fmtUnits(d.metrics.low_units)}–{fmtUnits(d.metrics.high_units)}
                     </td>
                     <td className="py-3 pr-3">

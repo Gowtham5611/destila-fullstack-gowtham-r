@@ -65,6 +65,7 @@ html {
 
 body {
   font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-size: 16px;
   background-color: var(--bg-canvas);
   color: var(--text-ink);
   overflow-x: hidden;

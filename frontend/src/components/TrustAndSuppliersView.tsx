@@ -213,7 +213,7 @@ export function TrustAndSuppliersView({
           </p>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
-              <thead className="border-b text-xs uppercase" style={{ borderColor: "var(--border-hair)", color: "var(--text-muted)" }}>
+              <thead className="border-b text-sm uppercase" style={{ borderColor: "var(--border-hair)", color: "var(--text-muted)" }}>
                 <tr>
                   <th className="py-2.5 pr-3">Vendor</th>
                   <th className="py-2.5 pr-3">Lane</th>
@@ -233,18 +233,18 @@ export function TrustAndSuppliersView({
                   return (
                     <tr key={s.vendor_id}>
                       <td className="py-2.5 pr-3">
-                        <span className="font-mono text-xs mr-1.5" style={{ color: "var(--text-muted)" }}>{s.vendor_id}</span>
+                        <span className="font-mono text-sm mr-1.5" style={{ color: "var(--text-muted)" }}>{s.vendor_id}</span>
                         <span className="font-semibold">{s.name}</span>
                         {s.low_data && (
                           <span
-                            className="ml-2 rounded-full border px-2 py-0.5 text-[11px] font-semibold"
+                            className="ml-2 rounded-full border px-2 py-0.5 text-sm font-semibold"
                             style={{ color: "var(--warn)", backgroundColor: "var(--warn-bg)", borderColor: "var(--warn-border)" }}
                           >
                             {noHist ? "No history (0)" : "Low data (<10)"}
                           </span>
                         )}
                       </td>
-                      <td className="py-2.5 pr-3 text-xs">{s.lane} ({s.country})</td>
+                      <td className="py-2.5 pr-3 text-sm">{s.lane} ({s.country})</td>
                       <td className="py-2.5 pr-3 text-right tabular-nums">{s.n_deliveries}</td>
                       <td className="py-2.5 pr-3 text-right font-semibold tabular-nums">
                         {!noHist && s.median_delay_days !== null ? `+${s.median_delay_days}d` : "No history"}
@@ -265,7 +265,7 @@ export function TrustAndSuppliersView({
                           ? `${s.quality_pass_rate_pct}%`
                           : "No history"}
                       </td>
-                      <td className="py-2.5 pr-3 text-right tabular-nums text-xs" style={{ color: "var(--text-muted)" }}>
+                      <td className="py-2.5 pr-3 text-right tabular-nums text-sm" style={{ color: "var(--text-muted)" }}>
                         +{s.assumed_lane_delay_days ?? 0}d · {s.assumed_lane_pass_rate_pct ?? s.shrunk_pass_rate_pct}% QC
                       </td>
                       <td className="py-2.5 text-right tabular-nums font-semibold">

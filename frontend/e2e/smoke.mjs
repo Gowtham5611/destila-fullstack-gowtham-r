@@ -46,6 +46,28 @@ async function assertNoOverflow(page, label) {
   }
 }
 
+async function assertFontSizes(page, label) {
+  const res = await page.evaluate(() => {
+    const bodyPx = parseFloat(window.getComputedStyle(document.body).fontSize);
+    const smallTableCells = [];
+    for (const el of document.querySelectorAll("table th, table td")) {
+      const style = window.getComputedStyle(el);
+      if (style.display === "none" || el.offsetParent === null) continue;
+      const fs = parseFloat(style.fontSize);
+      if (fs < 13.99) {
+        smallTableCells.push({ tag: el.tagName, text: (el.textContent || "").trim().slice(0, 40), fontSize: fs });
+      }
+    }
+    return { bodyPx, smallTableCells };
+  });
+  if (res.bodyPx < 15.99) {
+    throw new Error(`Body font too small at ${label}: ${res.bodyPx}px < 16px`);
+  }
+  if (res.smallTableCells.length > 0) {
+    throw new Error(`Table font < 14px at ${label}: ${JSON.stringify(res.smallTableCells.slice(0, 5))}`);
+  }
+}
+
 async function run() {
   const executablePath = findBrowser();
   const browser = await chromium.launch({
@@ -54,10 +76,19 @@ async function run() {
     args: ["--no-sandbox", "--disable-gpu"],
   });
 
+  // Ensure clean screenshots set matching Part F.3
+  for (const old of ["02_drilldown.png", "03_what_if.png"]) {
+    const p = path.join(SUB_SCREENS_DIR, old);
+    if (fs.existsSync(p)) fs.unlinkSync(p);
+  }
+
   const consoleErrors = [];
   const failedRequests = [];
 
-  const context = await browser.newContext({ viewport: { width: 1366, height: 768 } });
+  const context = await browser.newContext({
+    viewport: { width: 1366, height: 768 },
+    deviceScaleFactor: 1,
+  });
   const page = await context.newPage();
 
   page.on("console", (msg) => {
@@ -70,17 +101,29 @@ async function run() {
     }
   });
 
-  // 1. Overview (1366x768 light & dark)
+  // 1. Overview (1366x768 light & dark, default = as_of 2026-12-15, plan 2026-12)
   await page.goto(BASE_URL, { waitUntil: "networkidle", timeout: 25000 });
   await page.waitForSelector("text=1. Can build today", { timeout: 15000 });
+  await page.waitForSelector("text=As of 2026-12-15", { timeout: 15000 });
+  await page.waitForSelector("text=Top 3 things to chase first", { timeout: 15000 });
   await setTheme(page, "light");
   await assertNoOverflow(page, "Overview 1366 light");
+  await assertFontSizes(page, "Overview 1366 light");
   await page.screenshot({ path: path.join(SCREENS_DIR, "overview_1366_light.png"), fullPage: true });
   await page.screenshot({ path: path.join(SUB_SCREENS_DIR, "01_overview.png"), fullPage: false });
 
   await setTheme(page, "dark");
   await assertNoOverflow(page, "Overview 1366 dark");
   await page.screenshot({ path: path.join(SCREENS_DIR, "overview_1366_dark.png"), fullPage: true });
+  await page.screenshot({ path: path.join(SUB_SCREENS_DIR, "06_overview_dark.png"), fullPage: false });
+
+  // Verify System theme button + back to dark/light works cleanly
+  const sysBtn = page.getByRole("button", { name: "System theme" });
+  if (await sysBtn.count()) {
+    await sysBtn.click();
+    await page.waitForTimeout(150);
+  }
+  await setTheme(page, "dark");
 
   // Verify global jump search exists
   const searchInput = page.locator('input[aria-label="Global search"]');
@@ -94,8 +137,9 @@ async function run() {
   await page.getByRole("button", { name: "Drill-Down" }).first().click();
   await page.waitForSelector("text=Drill Path:", { timeout: 15000 });
   await assertNoOverflow(page, "Drilldown 1366 dark");
+  await assertFontSizes(page, "Drilldown 1366 dark");
   await page.screenshot({ path: path.join(SCREENS_DIR, "drilldown_1366_dark.png"), fullPage: false });
-  await page.screenshot({ path: path.join(SUB_SCREENS_DIR, "02_drilldown.png"), fullPage: false });
+  await page.screenshot({ path: path.join(SUB_SCREENS_DIR, "03_drilldown.png"), fullPage: false });
 
   // Click first day row -> orders
   const firstDayRow = page.locator("table tbody tr").first();
@@ -109,14 +153,23 @@ async function run() {
   await page.getByRole("button", { name: "What to Chase" }).first().click();
   await page.waitForSelector("text=What to chase first", { timeout: 15000 });
   await assertNoOverflow(page, "Chase 1366 light");
+  await assertFontSizes(page, "Chase 1366 light");
   await page.screenshot({ path: path.join(SCREENS_DIR, "chase_1366_light.png"), fullPage: false });
+  await page.screenshot({ path: path.join(SUB_SCREENS_DIR, "02_chase_list.png"), fullPage: false });
+
+  // Toggle Buyer Call Sheet view and back
+  const callSheetBtn = page.getByRole("button", { name: "Buyer call sheet", exact: true });
+  if (await callSheetBtn.count()) {
+    await callSheetBtn.click();
+    await page.waitForTimeout(200);
+    await page.getByRole("button", { name: "Ranked list", exact: true }).click();
+  }
 
   // 4. What-If Simulator tab
   await page.getByRole("button", { name: "What-If" }).first().click();
   await page.waitForSelector("text=What-If Readiness Simulator", { timeout: 15000 });
   await assertNoOverflow(page, "WhatIf 1366 light");
   await page.screenshot({ path: path.join(SCREENS_DIR, "what_if_1366_light.png"), fullPage: false });
-  await page.screenshot({ path: path.join(SUB_SCREENS_DIR, "03_what_if.png"), fullPage: false });
 
   // Test preset button
   const presetBtn = page.getByRole("button", { name: /Supplier delivers 5 days late/i });
@@ -128,12 +181,14 @@ async function run() {
   await page.waitForSelector("text=Export date: 15 Dec 2026", { timeout: 15000 });
   await assertNoOverflow(page, "Inbox 1366 light");
   await page.screenshot({ path: path.join(SCREENS_DIR, "inbox_1366_light.png"), fullPage: false });
+  await page.screenshot({ path: path.join(SUB_SCREENS_DIR, "04_value_chain_inbox.png"), fullPage: false });
 
   // 6. Back-Test tab
   await setTheme(page, "dark");
   await page.getByRole("button", { name: "Back-Test" }).first().click();
   await page.waitForSelector("text=Back-Test &", { timeout: 15000 });
   await assertNoOverflow(page, "Backtest 1366 dark");
+  await assertFontSizes(page, "Backtest 1366 dark");
   await page.screenshot({ path: path.join(SCREENS_DIR, "backtest_1366_dark.png"), fullPage: false });
   await page.screenshot({ path: path.join(SUB_SCREENS_DIR, "05_backtest.png"), fullPage: false });
 
@@ -141,7 +196,9 @@ async function run() {
   await setTheme(page, "light");
   await page.getByRole("button", { name: "Data Trust & Suppliers" }).first().click();
   await page.waitForSelector("text=Data Trust Center (", { timeout: 15000 });
+  await page.waitForSelector("text=Model Card", { timeout: 15000 });
   await assertNoOverflow(page, "Trust 1366 light");
+  await assertFontSizes(page, "Trust 1366 light");
   await page.screenshot({ path: path.join(SCREENS_DIR, "trust_1366_light.png"), fullPage: false });
 
   // Responsive Matrix: 1920x1080, 768x1024, 390x844 (light & dark)
@@ -165,14 +222,19 @@ async function run() {
     }
   }
 
-  // Mobile Value Chain Inbox screenshot (390x844 dark) -> docs/screens + submission_template/07_screenshots/04_value_chain_inbox.png
+  // Mobile Value Chain Inbox screenshot (390x844 light & dark) + Mobile Overview
   await page.setViewportSize({ width: 390, height: 844 });
+  await setTheme(page, "dark");
+  await page.locator("nav.fixed button", { hasText: "Overview" }).click();
+  await page.waitForSelector("text=1. Can build today", { timeout: 15000 });
+  await page.screenshot({ path: path.join(SUB_SCREENS_DIR, "07_mobile_overview_dark.png"), fullPage: false });
+
   await setTheme(page, "light");
   await page.locator("nav.fixed button", { hasText: "Inbox" }).click();
   await page.waitForSelector("text=Export date: 15 Dec 2026", { timeout: 15000 });
   await assertNoOverflow(page, "Inbox 390 light");
   await page.screenshot({ path: path.join(SCREENS_DIR, "inbox_390_light.png"), fullPage: false });
-  await page.screenshot({ path: path.join(SUB_SCREENS_DIR, "04_value_chain_inbox.png"), fullPage: false });
+  await page.screenshot({ path: path.join(SUB_SCREENS_DIR, "08_mobile_inbox_light.png"), fullPage: false });
 
   await setTheme(page, "dark");
   await assertNoOverflow(page, "Inbox 390 dark");
