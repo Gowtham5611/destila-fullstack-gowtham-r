@@ -234,3 +234,25 @@ def test_real_december_reconciliation_monotonicity_and_chase():
             assert act.action_type in {"Approve BOM", "Approve PO", "Clear IQC", "Chase Vendor", "Raise PO"}
     finally:
         db.close()
+
+
+def test_monte_carlo_fixed_seed_two_calls_equal():
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    Base.metadata.create_all(bind=engine)
+    Session = sessionmaker(bind=engine)
+    db = Session()
+    try:
+        ingest_all(db, DATA_DIR, force=True)
+        repo = AsOfRepository(db)
+        bundle = repo.get_snapshot_bundle(as_of=date(2026, 12, 15), month="2026-12")
+        data = bundle_to_engine_data(bundle, "2026-12")
+
+        r1 = evaluate_readiness(data, run_monte_carlo=True)
+        r2 = evaluate_readiness(data, run_monte_carlo=True)
+        assert r1.totals.low_units == r2.totals.low_units
+        assert r1.totals.high_units == r2.totals.high_units
+        assert r1.totals.expected_units == r2.totals.expected_units
+        assert r1.totals.low_pct == r2.totals.low_pct
+        assert r1.totals.high_pct == r2.totals.high_pct
+    finally:
+        db.close()

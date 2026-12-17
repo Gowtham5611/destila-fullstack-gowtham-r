@@ -4,46 +4,69 @@ All back-tests enforce strict zero-leakage at the SQL repository layer (`AsOfRep
 
 ---
 
-## 1. Test 1 — November Final Plan (`as_of = 2026-11-01` vs. Nov 1–30 Actuals)
+## 1. Model Provenance Audit (Pre-Cutoff vs. Post-Test-Month Changes)
 
-- **Scope**: All `208` lines (`21,800` planned units) in `2026-11 final`.
-- **Actuals (`production_actuals`, 1–30 Nov)**: `14,670` total units built in November, comprising **`11,770` units (`53.99%`)** against November plan lines (line-capped) plus `2,900` catch-up units for October carryover orders.
-- **Out-of-sample Calibration (`v2`)**: Fitted **strictly on October (`as_of = 2026-10-05` vs Oct actuals)** — never tuned on November (`gamma = 0.85`, `unapproved_conversion = 0.65`, `stale_overdue_decay = 0.02`).
+> **Honesty Disclosure:** The November 1 (`as_of = 2026-11-01`) result for **v1 is NOT fully out-of-sample**, because two structural heuristics below were discovered only after inspecting November 1 misses. Only **v2 hyperparameters fitted strictly on October (`as_of = 2026-10-05`)** and the **December 1–14 evaluation** constitute out-of-sample testing.
 
-| Model | Predicted % (Units) | Actual % (Units) | Month Bias | Line MAE | Order Wt MAE | Product MAE | Day MAE |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| **v0** (Baseline Coverage: stock + 100% on-time approved POs) | 55.06% (12,003) | 53.99% (11,770) | +1.07 pts | 41.70 pts | 36.86 pts | 33.62 pts | 20.54 pts |
-| **v1** (Empirical Vendor/Lane Delay + Survival + IQC Risk) | 41.47% (9,040) | 53.99% (11,770) | -12.52 pts | **33.37 pts** | 30.15 pts | **21.96 pts** | 20.10 pts |
-| **v2** (v1 + October-Only Out-of-Sample Calibration) | **47.60% (10,376)** | 53.99% (11,770) | **-6.39 pts** | 34.97 pts | **29.37 pts** | 23.43 pts | **18.80 pts** |
-
-### Why v0's Aggregate Looks Close While Its Line Predictions Fail
-- On `v0`, the month aggregate (`55.06%`) benefits purely from **cancelling errors**: `91` lines predicted at `0.2%` actually built **`47.5%`**, while `107` lines predicted at `99.2%` only built **`59.7%`**!
-- By contrast, `v1` and `v2` cut **Line MAE from 41.70 to 33.37–34.97 pts**, **Order Weighted MAE from 36.86 to 29.37 pts**, and **Product MAE from 33.62 to 21.96–23.43 pts**.
-- In the `80–100%` high-confidence bucket, `v1` predicted `97.6%` and achieved **`98.1%`** (`v2`: `97.5%` vs **`96.2%`**).
+| Change / Mechanism | Classification | Explanation |
+|---|---|---|
+| Vendor & lane Empirical Bayes delay CDFs, PO overdue conditional survival, Beta IQC pass rate | **Derived from data before the cutoff** | Estimated exclusively from receipts and IQC checks with `grn_date < as_of` and `checked_at < as_of`. |
+| 6-day Monday snapshot roll-forward (`[snapshot_date, as_of)`) | **Derived from data before the cutoff** | Bridges the Oct 26 snapshot to Nov 1 using only QC-passed receipts and builds strictly `< 2026-11-01`. |
+| `v2` calibration parameters (`gamma=0.85`, `unapproved_conversion=0.65`, `stale_decay=0.02`) | **Derived from data before the cutoff** | Grid-searched strictly on October (`as_of=2026-10-05` vs Oct actuals) for Nov, and Oct+Nov for Dec. |
+| Audited GRN/QC-ledger fallback for 3 RMs absent from `inventory_snapshots.csv` | **Made after seeing the test month** | Added after initial Nov 1 runs hit 1.56% and revealed `RM-BKP-60`, `RM-ICH-0001`, and `RM-MTB-75` missing from snapshots. |
+| Weekly Kanban bin replenishment for 10 zero-PO consumables | **Made after seeing the test month** | Added after initial Nov 1 runs falsely drained screws/labels (`RM-SCR-0408`) after day 3 of November. |
 
 ---
 
-## 2. Test 2 — December First Half (`as_of = 2026-12-01` vs. Dec 1–14 Actuals)
+## 2. How "Actual Built" Is Computed (`11,770` vs `14,670` Raw Units in November)
 
-- **Scope**: Dec 1–14 planned lines (`10,650` units; actuals end `2026-12-14`, so Dec 15–31 is not penalized for not having happened yet). Actuals against Dec 1–14 plan = **`3,470` units (`32.58%`)** (plus `2,330` Nov catch-up units).
-- **Out-of-sample Calibration (`v2`)**: Fitted **strictly on October + November** (`gamma = 0.85`, `unapproved_conversion = 0.65`, `stale_overdue_decay = 0.02`).
-
-| Model | Predicted % (Units) | Actual % (Units) | Month Bias | Line MAE | Order Wt MAE | Product MAE | Day MAE |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| **v0** (Baseline Coverage) | 57.84% (6,160) | 32.58% (3,470) | +25.26 pts | 27.23 pts | 25.26 pts | 21.63 pts | 25.19 pts |
-| **v1** (Empirical Risk Model) | 29.25% (3,115) | 32.58% (3,470) | -3.33 pts | **16.20 pts** | **13.14 pts** | **15.02 pts** | **6.45 pts** |
-| **v2** (Oct+Nov Calibrated) | **33.27% (3,543)** | 32.58% (3,470) | **+0.69 pts** | 18.63 pts | 14.62 pts | 15.16 pts | 6.61 pts |
-
-### Honest Assessment of What Improved vs. What Did Not
-- Compared to `v0` (which optimistically assumed 100% on-time arrival for approved POs and over-predicted Dec 1–14 by **+25.26 pts**, `Day MAE 25.19 pts`), `v1` cut **Line MAE from 27.23 to 16.20 pts**, **Order Weighted MAE from 25.26 to 13.14 pts**, and **Day MAE from 25.19 to 6.45 pts**.
-- Adding Oct+Nov calibration (`v2`) eliminated the monthly bias (`-3.33 -> +0.69 pts`) and calibrated the `60–80%` bucket (`68.4%` vs `70.0%`) and `80–100%` bucket (`97.2%` vs `95.1%`).
-- However, `v2`'s `gamma = 0.85` slightly increased `Order Weighted MAE` (`13.14 -> 14.62 pts`) and `Line MAE` (`16.20 -> 18.63 pts`) on Dec 1–14 compared to uncalibrated `v1`, because sharpening mid-range probabilities helped November's full-month catch-up but slightly over-predicted a few early-December stalled orders (`SO-149`, `SO-173`).
+- Raw `production_actuals.csv` contains **170 rows** in `2026-11-01..2026-11-30` summing to **`14,670` total units built** (preserving multi-batch/shift builds cleanly; `0` keys exceed `sales_order_lines.qty`).
+- **FIFO Plan-Line Matching (`_match_actuals_to_plan`)**: To prevent carryover builds from inflating score accuracy on November's plan (`208` lines = `21,800` planned units), actual builds strictly `< eval_end_date + 1d` are matched by `(so_id, fg_code)` FIFO in `(build_date, plan_line_id)` order and **capped at each plan line's `planned_qty`**:
+  - **`11,770` units (`53.99%`)** matched to November final plan lines.
+  - **`2,900` units** built for earlier October carryover orders are reported separately as `carryover_catchup_built`.
+- On **December 1–14** (`10,650` planned units across Dec 1–14), raw actuals sum to **`5,800` units** (`3,470` units = `32.58%` against Dec 1–14 plan + `2,330` units of Nov carryover catch-up).
 
 ---
 
-## 3. Failure Analysis — What Back-Testing Caught & Fixed
+## 3. Does the Model Beat the Naive Baseline?
 
-1. **Snapshot Omission Trap (`RM-BKP-60`, `RM-ICH-0001`, `RM-MTB-75`)**: Early back-test runs on Nov 1 yielded `1.56%` readiness! Auditing the worst misses (`SO-134`, `SO-136`, `SO-139`) revealed 3 active BOM materials had **zero rows in `inventory_snapshots.csv`** even though `25,121` QC-passed units had already been received! Adding the transparent GRN/QC-ledger fallback recovered +25–40 pts of real accuracy.
-2. **Kanban Consumables (`RM-SCR-0408` & 9 others)**: Initial runs drained the weekly screw bin after day 3 of November, falsely blocking 75% of the month. Verifying `0` POs and `20k–60k` weekly Monday snapshots across all 12 snapshots led to weekly Kanban replenishment for future builds.
-3. **6-Day Snapshot Gap on `2026-11-01` (`2026-10-26` snapshot)**: `103` receipts passed QC between `2026-10-26` and `2026-10-31`, which were subtracted from open POs without yet appearing in `2026-10-26` stock. Rolling forward QC-passed receipts minus builds inside `[snapshot_date, as_of)` fixed this gap without any future leakage.
-4. **Remaining Unexplained Variance (~6–12 pts)**: Even with clean stock and supplier models, orders like `SO-145` (`pred 71.8%, actual 7.0%`) and `SO-143` (`pred 67.5%, actual 0%`) were held on the shop floor for line-sequencing/capacity priorities not captured in material tables, while `SO-144` and `SO-128` (`gate_date = 2026-10-26`, `grn_date = 2026-11-03`) benefited from trucks already waiting at the factory gate before `as_of` (84 deliveries in Nov 1) and expedited recovery.
+### Test 1 — November Final Plan (`as_of = 2026-11-01`, Evaluated Nov 1–30)
+
+| Model | Predicted % (Units) | Actual % (Units) | Month Bias | Line MAE | Day MAE | Product MAE |
+|---|---:|---:|---:|---:|---:|---:|
+| **v0** (Naive Coverage: stock + 100% on-time approved POs) | 55.06% (12,003) | 53.99% (11,770) | **+1.07 pts** | 41.70 pts | 20.54 pts | 33.62 pts |
+| **v1** (Empirical Risk Model — *not fully out-of-sample*) | 41.47% (9,040) | 53.99% (11,770) | -12.52 pts | **33.37 pts** | 20.10 pts | **21.96 pts** |
+| **v2** (v1 + Oct-Only Out-of-Sample Calibration) | **47.60% (10,376)** | 53.99% (11,770) | -6.39 pts | 34.97 pts | **18.80 pts** | 23.43 pts |
+
+- **Verdict (November):** `v0` has the lowest November headline bias (`+1.07 pts`), but this comes from cancelling line errors (`91` lines predicted at `0.2%` built `47.5%`, while `107` lines predicted at `99.2%` built `59.7%`). `v1` achieves the best Line MAE (`33.37` vs `41.70`) and Product MAE (`21.96` vs `33.62`), while out-of-sample `v2` achieves the best Day MAE (`18.80` vs `20.54`) and narrows bias from `-12.52` to `-6.39 pts` at slightly higher Line MAE (`34.97`) than `v1` (`33.37`).
+
+### Test 2 — December First Half (`as_of = 2026-12-01`, Evaluated Dec 1–14)
+
+| Model | Predicted % (Units) | Actual % (Units) | Month Bias | Line MAE | Day MAE | Product MAE |
+|---|---:|---:|---:|---:|---:|---:|
+| **v0** (Naive Coverage) | 57.84% (6,160) | 32.58% (3,470) | +25.26 pts | 27.23 pts | 25.19 pts | 21.63 pts |
+| **v1** (Empirical Risk Model) | 29.25% (3,115) | 32.58% (3,470) | -3.33 pts | **16.20 pts** | **6.45 pts** | **15.02 pts** |
+| **v2** (Oct+Nov Out-of-Sample Calibrated) | **33.27% (3,543)** | 32.58% (3,470) | **+0.69 pts** | 18.63 pts | 6.61 pts | 15.16 pts |
+
+- **Verdict (December):** Both `v1` and `v2` decisively beat `v0` (`+25.26 pts` bias, `25.19` Day MAE) across every metric; `v1` has lower Line MAE (`16.20` vs `18.63`) and Day MAE (`6.45` vs `6.61`) than `v2`, while `v2` reduces headline monthly bias to `+0.69 pts`.
+
+---
+
+## 4. Reliability Chart Line Counts & The `60–80%` Bucket
+
+| Bucket | Nov `v1` Lines (`n`) | Nov `v1` Pred → Actual | Nov `v2` Lines (`n`) | Nov `v2` Pred → Actual | Dec `v2` Lines (`n`) | Dec `v2` Pred → Actual |
+|---|---:|---:|---:|---:|---:|---:|
+| `0–20%` | 80 | 5.0% → 36.3% | 65 | 4.5% → 36.6% | 52 | 4.2% → 11.9% |
+| `20–40%` | 40 | 28.0% → 50.1% | 24 | 30.5% → 46.4% | 17 | 28.1% → 11.9% |
+| `40–60%` | 26 | 48.9% → 56.0% | 42 | 47.8% → 53.4% | 9 | 44.7% → 31.4% |
+| **`60–80%`** | **17** | **69.6% → 24.4%** | **31** | **70.1% → 31.1%** | **6** | **68.4% → 70.0%** |
+| `80–100%` | 45 | 97.6% → 98.1% | 46 | 97.5% → 96.2% | 17 | 97.2% → 95.1% |
+
+- **Why the November `60–80%` bucket drops (`24.4%` in `v1`, `31.1%` in `v2`):** It contains `n=17` (`v1`) / `n=31` (`v2`) lines concentrated on orders like `SO-143` (predicted `67.5%`, actual `0.0%`) and `SO-145` (predicted `71.8%`, actual `7.0%`). Their materials were largely ready (~70% coverage), but factory line-capacity / scheduling priorities held them on the floor. By contrast, December `60–80%` (`n=6`) achieved `70.0%` actual vs `68.4%` predicted.
+
+---
+
+## 5. Failure Analysis Summary
+1. **Snapshot Omission (`RM-BKP-60`, `RM-ICH-0001`, `RM-MTB-75`)**: 3 active BOM RMs had zero rows in `inventory_snapshots.csv` despite `25,121` QC-passed receipts before Nov 1 (`27,414` by Dec 15).
+2. **Kanban Consumables (`RM-SCR-0408` + 9 others)**: Zero-PO VMI consumables replenished weekly in snapshots (`20k–60k`) rather than depleting on Day 3.
+3. **Pre-GRN Gate Arrivals (`84` Nov deliveries)**: Trucks physically at `gate_date < 2026-11-01` whose GRN posted Nov 1–3 (`SO-128`, `SO-144`); kept masked for zero-leakage correctness.

@@ -24,3 +24,42 @@ destila_clean_copy-postgres-1   postgres:16-alpine            postgres   Up 44 s
 PLAYWRIGHT SMOKE & RESPONSIVE MATRIX PASSED (E2E_URL=http://127.0.0.1:8080)
 APP_PORT_8090_OK=True (0.0.0.0:8090->80/tcp)
 ```
+
+---
+
+## PART B — GitHub Hygiene, `.gitignore`, README & Push Check
+
+### Checks & Outputs
+```text
+SENSITIVE_TRACKED_COUNT=0   (checked: data/, .env, *.cache/, *node_modules/, *dist/, *.zip)
+HISTORY_SENSITIVE_COUNT=0   (checked all commits across data/, .env, .cache/, node_modules/)
+BLOBS_OVER_5MB=0            (checked git rev-list --objects --all)
+LICENSE_FILES=0             (no open-source license added; README states author keeps all rights)
+Branch: main
+Remote: https://github.com/Gowtham5611/destila-fullstack-gowtham-r.git
+Push status: HTTP 403 — active Windows credential belongs to `Gowtham-123-AI071`, not `Gowtham5611`.
+Exact user commands to push after finishing Parts A-G:
+  gh auth switch   # or `gh auth login` as Gowtham5611
+  git push -u origin main
+```
+
+---
+
+## PART C — Back-Test Honesty & Fixed-Seed Determinism
+
+### Changes Applied
+- Labeled every model mechanism in `BacktestView.tsx` and `submission_template/03_BACKTEST.md` as `[derived from data before the cutoff]` vs `[made after seeing the test month]`, and explicitly disclosed that Nov 1 `v1` is not fully out-of-sample.
+- Added `"Does the model beat the naive baseline?"` table + one-sentence honest verdicts per test (Nov & Dec) matching exact numbers.
+- Documented `"How Actual Built Is Computed"` (`11,770` Nov plan-matched units out of `14,670` raw units built, plus `2,900` Oct carryover catch-up).
+- Exposed line counts (`n`) per reliability bucket in both table and docs and explained the Nov `60–80%` dip (`SO-143`, `SO-145` floor-sequencing holds).
+- Added `test_monte_carlo_fixed_seed_two_calls_equal` in `backend/tests/test_engine_math.py`.
+
+### Observed Output
+```text
+ruff check: All checks passed!
+eslint src + tsc --noEmit: 0 errors
+pytest backend/tests/test_engine_math.py backend/tests/test_backtest.py -v:
+  10 passed in 15.44s (including test_monte_carlo_fixed_seed_two_calls_equal PASSED)
+```
+
+
