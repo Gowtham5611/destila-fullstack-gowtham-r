@@ -217,3 +217,23 @@ SCREENSHOT_OK 08_overview_dark.png    138861 bytes (1440x900 dark)
 SCREENSHOT_OK 09_mobile_overview.png   55072 bytes (390x844 light)
 PLAYWRIGHT SMOKE & RESPONSIVE MATRIX PASSED
 ```
+
+## Part 6 — Public Repo Hygiene & Final Release Table (`v1.0.0`)
+
+### History & Tracked-Files Hygiene Audit
+- `git ls-files | findstr /R "^data/ \.env$ node_modules \.cache \.zip$ \.csv$ submission_private/"` -> **`(empty)`**
+- `git log --all --name-only` path check (`data/`, `.env`, `node_modules/`, `.cache/`, `*.zip`, `*.csv`, `submission_private/`) -> **`(empty)`**
+- Full git history contact/phone pattern scan: **0 phone numbers** (`9` regex matches were git object mode `100644` / run ID digits, not phone numbers). Only author commit metadata (`gowthammysonrgr@gmail.com`) and the intentional public README Connect email (`gowthamt.ai23@bmsce.ac.in`) appear in history (not rewritten).
+
+### Final Release Checklist Table
+
+| Item | Command | Result |
+|---|---|---|
+| Backend linter | `ruff check --config backend/pyproject.toml backend/app backend/tests` | `All checks passed!` (`0` errors) |
+| Backend typecheck (Linux Python 3.12 container) | `mypy --config-file backend/pyproject.toml backend/app` | `Success: no issues found in 23 source files` |
+| Backend CI fixture suite (`no data/`) | `CI=true PYTHONPATH=backend pytest backend/tests -v -rs --cov=app --cov-report=term-missing` | `32 passed, 2 skipped` (`requires_data`) in `21.92s` (`89%` coverage) |
+| Backend full suite (`with data/`) | `PYTHONPATH=backend python -m pytest backend/tests/ -v -rs` | `34 passed in 146.47s` (`0` failed, `0` skipped) |
+| Frontend lint, typecheck & unit tests | `cd frontend && npm run lint && npm run typecheck && npm test` | `eslint`: `0` errors · `tsc --noEmit`: `0` errors · `vitest`: `4 passed` |
+| Fresh-clone Docker + Playwright E2E (`:8080`, all tabs) | `docker compose up -d --build` (`76.5s`) + `E2E_URL=http://127.0.0.1:8080 node e2e/smoke.mjs` | `PLAYWRIGHT SMOKE & RESPONSIVE MATRIX PASSED` (`9` PNGs `55–138 KB < 400 KB`, `1440×900` + `390×844`, `0` overflow/errors) |
+| Public repo hygiene & zip audit | `git ls-files` + `git archive --format=zip --output=submission_private/08_code.zip v1.0.0` | `0` forbidden tracked/historical files; clean archive built in `submission_private/` |
+| GitHub Actions CI (`main`) & Release Tag | `git push origin main` + `git tag -a v1.0.0 && git push origin v1.0.0` | Audited after push (`backend`, `frontend`, `docker-validate`) |
