@@ -125,3 +125,57 @@ submission_template/07_screenshots: 01_overview.png, 02_chase_list.png, 03_drill
 | 100-VU local load test | `python scripts/load_test.py --host http://127.0.0.1:18001 --users 100 --duration 20 --procs 4` | `2,929` reqs, `130.8 RPS`, p50 `313.3 ms`, p95 `765.6 ms`, `0.0%` errors | PASS |
 | Clean-copy Docker Compose + 100-VU test | `docker compose up -d --build` + `load_test.py --host http://127.0.0.1:8080` | `93.29s` cold ready (`8080` only); `4,016` reqs, `186.0 RPS`, p50 `101.5 ms`, p95 `514.6 ms`, `0.0%` errors | PASS |
 | Code archive (`08_code.zip`) & git hygiene | `git archive --format=zip HEAD` + `git ls-files` audit | Verified clean (`0` `data/`, `.env`, `.cache/`, `node_modules/`, `>5MB` blobs) | PASS |
+
+---
+
+## CI Failure Triage & Reproduction (Part 0 — Commit `6ed45ab`)
+
+- **CI Run #1 (`49990743448`)**: `frontend` (`success`), `docker-validate` (`success`), `backend` (`failure` at step **`Type-check with mypy`**, 28s).
+- **One-sentence root cause**: CI failed on `mypy --config-file backend/pyproject.toml backend/app` (`21` type errors across `6` files that did not run locally on Windows because host Smart App Control blocked `mypy`), and clean-checkout Linux testing without `data/` also uncovered `22` fixture errors + `3` failures in `pytest` because integration tests hard-depend on git-ignored `data/`.
+
+### Hypotheses Ranked vs. Actual Logs
+1. **(a) mypy errors — TRUE (Primary Blocker)**: `21 errors in 6 files` reproduced identically in `python:3.12-slim`.
+2. **(b) tests/fixtures need `data/` — TRUE (Secondary Blocker)**: Reproduced in `python:3.12-slim` without `data/` (`3 failed, 7 passed, 22 errors` from `FileNotFoundError`).
+3. **(c) PYTHONPATH / import path differs — FALSE**: `PYTHONPATH=backend` collected all 32 tests cleanly.
+4. **(d) Missing dependency — FALSE**: All packages in `backend/requirements.txt`, `ruff`, `mypy`, and `pytest-cov` installed cleanly.
+5. **(e) Linux-only mismatch — FALSE**: No path/CRLF/Python/Postgres incompatibility triggered.
+6. **(f) Flaky CI timing budgets — NOT YET HIT / GUARDED**: Performance tests failed only from missing `data/`; still needs CI-aware threshold hygiene in Part 1.
+
+### Real Reproduction Output (`python:3.12-slim` Container, No `data/`)
+```text
+=== RUFF ===
+All checks passed!
+=== MYPY ===
+backend/app/repositories/memory_store.py:229: error: Incompatible types in assignment (expression has type "list[MemInvSnapshot]", variable has type "list[MemPlanLine]")  [assignment]
+backend/app/repositories/memory_store.py:230: error: Argument 1 to "tuple" has incompatible type "list[MemPlanLine]"; expected "Iterable[MemInvSnapshot]"  [arg-type]
+backend/app/repositories/memory_store.py:235: error: Item "Connection" of "Engine | Connection" has no attribute "url"  [union-attr]
+backend/app/repositories/memory_store.py:304: error: Item "Connection" of "Engine | Connection" has no attribute "url"  [union-attr]
+backend/app/repositories/as_of_repo.py:139: error: Name "purchase_orders" already defined on line 67  [no-redef]
+backend/app/repositories/as_of_repo.py:174: error: Name "receipts" already defined on line 69  [no-redef]
+backend/app/repositories/as_of_repo.py:259: error: Argument 1 to "list" has incompatible type "tuple[MemActual, ...]"; expected "Iterable[ProductionActual]"  [arg-type]
+backend/app/repositories/as_of_repo.py:259: note: Error code "arg-type" not covered by "type: ignore[return-value]" comment
+backend/app/engine/readiness.py:454: error: Incompatible types in assignment (expression has type "tuple[str, str | None]", variable has type "tuple[str, str]")  [assignment]
+backend/app/engine/readiness.py:659: error: Incompatible types in assignment (expression has type "float | None", variable has type "float")  [assignment]
+backend/app/engine/readiness.py:660: error: Unsupported operand types for - ("float" and "None")  [operator]
+backend/app/engine/readiness.py:916: error: Incompatible types in assignment (expression has type "LineEval", variable has type "PlanItem")  [assignment]
+backend/app/engine/readiness.py:917: error: "PlanItem" has no attribute "is_past"  [attr-defined]
+backend/app/engine/readiness.py:918: error: "PlanItem" has no attribute "expected_units"  [attr-defined]
+backend/app/engine/readiness.py:1021: error: Incompatible types in assignment (expression has type "LineEval", variable has type "PlanItem")  [assignment]
+backend/app/engine/readiness.py:1041: error: Incompatible types in assignment (expression has type "LineEval", variable has type "PlanItem")  [assignment]
+backend/app/engine/readiness.py:1097: error: Incompatible types in assignment (expression has type "LineEval", variable has type "PlanItem")  [assignment]
+backend/app/engine/chase.py:353: error: Name "prom_d" already defined on line 242  [no-redef]
+backend/app/engine/backtest.py:266: error: Unsupported operand type for unary - ("str | Any | float")  [operator]
+backend/app/api/routes.py:184: error: Item "Connection" of "Engine | Connection" has no attribute "url"  [union-attr]
+backend/app/api/routes.py:911: error: Unsupported operand type for unary - ("object")  [operator]
+backend/app/api/routes.py:1444: error: Argument 1 to "abs" has incompatible type "object"; expected "SupportsAbs[Never]"  [arg-type]
+Found 21 errors in 6 files (checked 23 source files)
+MYPY_EXIT=1
+
+=== PYTEST (no data/) ===
+FAILED backend/tests/test_engine_math.py::test_real_december_reconciliation_monotonicity_and_chase
+FAILED backend/tests/test_engine_math.py::test_monte_carlo_fixed_seed_two_calls_equal
+FAILED backend/tests/test_perf_and_counterfactual.py::test_counterfactual_incremental_equals_full_rerun
+ERROR backend/tests/test_api.py (5), ERROR backend/tests/test_backtest.py (1), ERROR backend/tests/test_correctness_p1.py (10), ERROR backend/tests/test_ingest_and_leakage.py (4), ERROR backend/tests/test_perf_and_counterfactual.py (2)
+============== 3 failed, 7 passed, 1 warning, 22 errors in 16.08s ==============
+PYTEST_EXIT=1
+```
