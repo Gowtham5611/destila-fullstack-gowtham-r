@@ -3,8 +3,9 @@ import os
 import pickle
 import threading
 from collections import OrderedDict
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any
 
 PARAMS_VERSION = "v2.1"
 
@@ -12,7 +13,7 @@ PARAMS_VERSION = "v2.1"
 class SingleFlightCache:
     """Thread-safe LRU + optional on-disk cache with per-key single-flight locking."""
 
-    def __init__(self, max_entries: int = 128, disk_dir: Optional[Path] = None):
+    def __init__(self, max_entries: int = 128, disk_dir: Path | None = None):
         self.max_entries = max_entries
         self.disk_dir = disk_dir
         if self.disk_dir is not None:
@@ -23,7 +24,7 @@ class SingleFlightCache:
         self.hits = 0
         self.misses = 0
 
-    def _disk_path(self, key: tuple[Any, ...]) -> Optional[Path]:
+    def _disk_path(self, key: tuple[Any, ...]) -> Path | None:
         if self.disk_dir is None:
             return None
         digest = hashlib.sha256(repr(key).encode("utf-8")).hexdigest()[:24]
@@ -91,6 +92,14 @@ class SingleFlightCache:
         while len(self._lru) > self.max_entries:
             self._lru.popitem(last=False)
 
+    def try_get(self, key: tuple[Any, ...]) -> Any | None:
+        with self._guard:
+            if key in self._lru:
+                self._lru.move_to_end(key)
+                self.hits += 1
+                return self._lru[key]
+        return None
+
     def clear(self, clear_disk: bool = False) -> None:
         with self._guard:
             self._lru.clear()
@@ -113,4 +122,4 @@ class SingleFlightCache:
 
 
 _default_cache_dir = Path(__file__).resolve().parents[2] / ".cache" / PARAMS_VERSION
-readiness_cache = SingleFlightCache(max_entries=128, disk_dir=_default_cache_dir)
+readiness_cache = SingleFlightCache(max_entries=256, disk_dir=_default_cache_dir)

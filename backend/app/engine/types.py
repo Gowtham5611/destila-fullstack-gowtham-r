@@ -1,6 +1,5 @@
 from dataclasses import dataclass, field
 from datetime import date, datetime
-from typing import Optional
 
 from app.repositories.as_of_repo import SnapshotBundle
 
@@ -61,9 +60,9 @@ class PoInfo:
     po_id: str
     vendor_id: str
     buyer_id: str
-    so_id: Optional[str]
+    so_id: str | None
     created_at: datetime
-    approved_at: Optional[datetime]
+    approved_at: datetime | None
     currency: str
     status: str
 
@@ -82,7 +81,7 @@ class PoLineInfo:
 class ReceiptInfo:
     receipt_id: str
     po_line_id: str
-    gate_date: Optional[date]
+    gate_date: date | None
     grn_date: date
     qty: float
 
@@ -99,7 +98,7 @@ class QcInfo:
 class EngineData:
     as_of: date
     month: str
-    snapshot_date: Optional[date]
+    snapshot_date: date | None
     has_snapshot: bool
     customers: dict[str, tuple[str, str]]  # id -> (name, segment)
     vendors: dict[str, VendorInfo]

@@ -1,7 +1,7 @@
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from typing import Any, Optional
+from typing import Any
 
 import numpy as np
 
@@ -22,9 +22,9 @@ class PartEval:
     uom: str
     qty_per_fg: float
     required_qty: float
-    reserved_stock_used: Optional[float]
-    free_stock_used: Optional[float]
-    usable_now: Optional[float]
+    reserved_stock_used: float | None
+    free_stock_used: float | None
+    usable_now: float | None
     in_iqc_qty: float
     incoming_expected: float
     shortfall_after_po: float
@@ -56,14 +56,14 @@ class LineEval:
     bom_approved: bool
     is_past: bool
     planned_qty: float
-    actual_built_qty: Optional[float]
-    can_build_today_units: Optional[float]
+    actual_built_qty: float | None
+    can_build_today_units: float | None
     expected_units: float
     low_units: float
     high_units: float
-    unit_price_inr: Optional[float]
-    order_value_inr: Optional[float]
-    value_at_risk_inr: Optional[float]
+    unit_price_inr: float | None
+    order_value_inr: float | None
+    value_at_risk_inr: float | None
     primary_blocker: str
     why_sentence: str
     parts: list[PartEval]
@@ -72,16 +72,16 @@ class LineEval:
 @dataclass
 class AggregateTotals:
     planned_units: float
-    can_build_today_units: Optional[float]
+    can_build_today_units: float | None
     expected_units: float
     low_units: float
     high_units: float
-    can_build_today_pct: Optional[float]
+    can_build_today_pct: float | None
     expected_pct: float
     low_pct: float
     high_pct: float
-    planned_value_inr: Optional[float]
-    value_at_risk_inr: Optional[float]
+    planned_value_inr: float | None
+    value_at_risk_inr: float | None
     unknown_price_units: float
     has_unknown_price: bool
 
@@ -106,7 +106,7 @@ class PlanIntegrityResult:
 class ReadinessResult:
     as_of: date
     month: str
-    snapshot_date: Optional[date]
+    snapshot_date: date | None
     has_snapshot: bool
     past_built_against_plan: float
     past_planned_units: float
@@ -128,7 +128,7 @@ class ReadinessResult:
     unapproved_open_pos: int
 
 
-def _owner_name(data: EngineData, person_id: Optional[str], fallback: str = "Manish Gupta") -> str:
+def _owner_name(data: EngineData, person_id: str | None, fallback: str = "Manish Gupta") -> str:
     if person_id and person_id in data.people:
         return data.people[person_id][0]
     return fallback
@@ -146,7 +146,7 @@ def _month_bounds(month: str) -> tuple[date, date]:
 
 def _aggregate_totals(
     lines: list[LineEval],
-    trial_matrix: Optional[np.ndarray],
+    trial_matrix: np.ndarray | None,
     line_indices: list[int],
     has_snapshot: bool,
 ) -> AggregateTotals:
@@ -156,7 +156,7 @@ def _aggregate_totals(
     # Can build today: None if any future line has unknown stock
     can_today_vals = [l.can_build_today_units for l in lines]
     if not has_snapshot and any(not l.is_past for l in lines):
-        can_today: Optional[float] = None
+        can_today: float | None = None
     elif any(v is None for v in can_today_vals):
         can_today = None
     else:
@@ -196,10 +196,10 @@ def _aggregate_totals(
 
 def evaluate_readiness(
     data: EngineData,
-    params: Optional[ScoreParameters] = None,
-    overrides: Optional[SimulationOverrides] = None,
+    params: ScoreParameters | None = None,
+    overrides: SimulationOverrides | None = None,
     run_monte_carlo: bool = True,
-    supplier_model: Optional[SupplierModel] = None,
+    supplier_model: SupplierModel | None = None,
 ) -> ReadinessResult:
     params = params or ScoreParameters()
     overrides = overrides or SimulationOverrides()
@@ -446,7 +446,7 @@ def evaluate_readiness(
             }
 
     # Index open PO lines by (rm_code, so_id) and (rm_code, None)
-    pol_by_rm_so: dict[tuple[str, Optional[str]], list[dict[str, Any]]] = defaultdict(list)
+    pol_by_rm_so: dict[tuple[str, str | None], list[dict[str, Any]]] = defaultdict(list)
     for st in pol_open_state:
         pol_by_rm_so[(st["rm_code"], st["so_id"])].append(st)
     for k in pol_by_rm_so:
@@ -629,7 +629,7 @@ def evaluate_readiness(
                 used_free_today = min(rem_req, today_free_avail)
                 today_free_pool[b.rm_code] = today_free_avail - used_free_today
 
-                usable_now: Optional[float] = used_res + used_free_today
+                usable_now: float | None = used_res + used_free_today
 
                 if b.rm_code in kanban_rms:
                     wk = pl.build_date.isocalendar()[1]
@@ -838,7 +838,7 @@ def evaluate_readiness(
 
         # Identify limiting parts
         limiting_parts = []
-        for p, ec in zip(parts_eval, exp_caps):
+        for p, ec in zip(parts_eval, exp_caps, strict=True):
             if ec <= exp_line + 1e-6 and ec < pl.planned_qty:
                 p.limiting_factor = True
                 limiting_parts.append(p)
@@ -890,7 +890,7 @@ def evaluate_readiness(
     line_id_to_idx = {l.plan_line_id: idx for idx, l in enumerate(ordered_lines)}
 
     # 5. Seeded Vectorized Truck-Correlated Monte Carlo Simulation
-    trial_matrix: Optional[np.ndarray] = None
+    trial_matrix: np.ndarray | None = None
     if run_monte_carlo and ordered_lines:
         n_runs = params.mc_runs
         rng = np.random.default_rng(params.mc_seed)

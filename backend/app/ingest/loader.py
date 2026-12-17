@@ -1,13 +1,11 @@
 import csv
 import json
-from collections import Counter, defaultdict
+from collections import defaultdict
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
 from sqlalchemy.orm import Session
-
-from app.repositories.memory_store import invalidate_memory_store
 
 from app.db.models import (
     Base,
@@ -28,6 +26,7 @@ from app.db.models import (
     ValueChainInboxItem,
     Vendor,
 )
+from app.repositories.memory_store import invalidate_memory_store
 
 try:
     import pandas as pd  # type: ignore
@@ -62,7 +61,7 @@ def _read_csv_rows(path: Path) -> list[dict[str, str]]:
     if pd is not None:
         df = pd.read_csv(path, dtype=str, keep_default_na=False)
         return df.to_dict(orient="records")
-    with open(path, "r", encoding="utf-8", newline="") as f:
+    with open(path, encoding="utf-8", newline="") as f:
         return list(csv.DictReader(f))
 
 

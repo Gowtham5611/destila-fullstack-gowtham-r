@@ -2,7 +2,6 @@ import threading
 from bisect import bisect_right
 from dataclasses import dataclass
 from datetime import date, datetime, time
-from typing import Optional
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -111,9 +110,9 @@ class MemPO:
     po_id: str
     vendor_id: str
     buyer_id: str
-    so_id: Optional[str]
+    so_id: str | None
     created_at: datetime
-    approved_at: Optional[datetime]
+    approved_at: datetime | None
     currency: str
     status: str
 
@@ -133,7 +132,7 @@ class MemPOLine:
 class MemReceipt:
     receipt_id: str
     po_line_id: str
-    gate_date: Optional[date]
+    gate_date: date | None
     grn_date: date
     qty: float
 
@@ -151,7 +150,7 @@ class MemQC:
 class MemInvSnapshot:
     snapshot_date: date
     rm_code: str
-    so_id: Optional[str]
+    so_id: str | None
     qty_usable: float
 
 
@@ -235,7 +234,7 @@ class ImmutableMemoryStore:
         self.data_quality_issues = tuple(db.scalars(select(DataQualityIssue)).all())
         self.db_url = str(db.get_bind().url) if db.get_bind() is not None else ""
 
-    def latest_snapshot_date(self, as_of: date) -> Optional[date]:
+    def latest_snapshot_date(self, as_of: date) -> date | None:
         idx = bisect_right(self.sorted_snapshot_dates, as_of) - 1
         return self.sorted_snapshot_dates[idx] if idx >= 0 else None
 
@@ -299,7 +298,7 @@ _STORE_LOCK = threading.Lock()
 _STORES: dict[str, ImmutableMemoryStore] = {}
 
 
-def get_memory_store(db: Session) -> Optional[ImmutableMemoryStore]:
+def get_memory_store(db: Session) -> ImmutableMemoryStore | None:
     """Return cached ImmutableMemoryStore for persistent DB URLs; skip for ephemeral :memory: tests."""
     bind = db.get_bind()
     url_str = str(bind.url) if bind is not None else ""
@@ -313,7 +312,7 @@ def get_memory_store(db: Session) -> Optional[ImmutableMemoryStore]:
         return store
 
 
-def invalidate_memory_store(url_str: Optional[str] = None) -> None:
+def invalidate_memory_store(url_str: str | None = None) -> None:
     with _STORE_LOCK:
         if url_str:
             _STORES.pop(url_str, None)

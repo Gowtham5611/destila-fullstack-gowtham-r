@@ -1,7 +1,7 @@
 from collections import defaultdict
 from dataclasses import dataclass, replace
-from datetime import date, timedelta
-from typing import Any, Optional
+from datetime import date
+from typing import Any
 
 from app.engine.readiness import ReadinessResult, evaluate_readiness
 from app.engine.supplier_model import build_supplier_model

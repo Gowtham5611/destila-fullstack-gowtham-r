@@ -1,7 +1,7 @@
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date
-from typing import Any, Optional
+from typing import Any
 
 from app.engine.readiness import LineEval, ReadinessResult, evaluate_readiness
 from app.engine.types import EngineData, ScoreParameters, SimulationOverrides
@@ -14,11 +14,11 @@ class ChaseAction:
     action_type: str
     title: str
     target_key: str
-    rm_code: Optional[str]
-    rm_name: Optional[str]
-    po_id: Optional[str]
-    vendor_id: Optional[str]
-    vendor_name: Optional[str]
+    rm_code: str | None
+    rm_name: str | None
+    po_id: str | None
+    vendor_id: str | None
+    vendor_name: str | None
     owner: str
     owner_role: str
     days_stuck: int
@@ -27,7 +27,7 @@ class ChaseAction:
     affected_orders: list[str]
     units_unlocked: float
     readiness_points_unlocked: float
-    value_unlocked_inr: Optional[float]
+    value_unlocked_inr: float | None
     urgency_weight: float
     recoverability: float
     rank_score: float
@@ -56,7 +56,7 @@ def _incremental_delta_for_lines(
     action_type: str,
     target_key: str,
     global_pass_rate: float,
-) -> tuple[float, Optional[float]]:
+) -> tuple[float, float | None]:
     """Compute exact counterfactual (delta_units, delta_value_inr) on affected lines only."""
     delta_units = 0.0
     delta_val = 0.0
@@ -92,8 +92,8 @@ def _incremental_delta_for_lines(
 def compute_chase_list(
     data: EngineData,
     base: ReadinessResult,
-    params: Optional[ScoreParameters] = None,
-    base_overrides: Optional[SimulationOverrides] = None,
+    params: ScoreParameters | None = None,
+    base_overrides: SimulationOverrides | None = None,
 ) -> list[ChaseAction]:
     params = params or ScoreParameters()
     base_ov = base_overrides or SimulationOverrides()
@@ -310,7 +310,7 @@ def compute_chase_list(
             )
             extra_units = round(cf.totals.expected_units - base_exp, 2)
             if base_risk_val is not None and cf.totals.value_at_risk_inr is not None:
-                val_unlocked: Optional[float] = round(max(0.0, base_risk_val - cf.totals.value_at_risk_inr), 2)
+                val_unlocked: float | None = round(max(0.0, base_risk_val - cf.totals.value_at_risk_inr), 2)
             else:
                 val_unlocked = None
         else:

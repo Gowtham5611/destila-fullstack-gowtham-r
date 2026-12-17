@@ -1,21 +1,21 @@
-from datetime import date, datetime
-from typing import Any, Optional
+from datetime import date
+from typing import Any
 
 from pydantic import BaseModel, Field
 
 
 class ReadinessMetrics(BaseModel):
     planned_units: float
-    can_build_today_units: Optional[float]  # None when inventory snapshot is Unknown
+    can_build_today_units: float | None  # None when inventory snapshot is Unknown
     expected_units: float
     low_units: float
     high_units: float
-    can_build_today_pct: Optional[float]
+    can_build_today_pct: float | None
     expected_pct: float
     low_pct: float
     high_pct: float
-    planned_value_inr: Optional[float]
-    value_at_risk_inr: Optional[float]
+    planned_value_inr: float | None
+    value_at_risk_inr: float | None
     unknown_price_units: float
     has_unknown_price: bool
 
@@ -38,7 +38,7 @@ class PlanIntegritySummary(BaseModel):
 class DataConfidenceBadge(BaseModel):
     level: str  # High / Medium / Low
     score_pct: float
-    snapshot_date: Optional[date]
+    snapshot_date: date | None
     has_snapshot: bool
     unknown_price_lines: int
     pending_bom_lines: int
@@ -53,11 +53,11 @@ class ChaseActionOut(BaseModel):
     action_type: str  # Approve BOM / Approve PO / Clear IQC / Chase Vendor / Raise PO
     title: str
     target_key: str
-    rm_code: Optional[str] = None
-    rm_name: Optional[str] = None
-    po_id: Optional[str] = None
-    vendor_id: Optional[str] = None
-    vendor_name: Optional[str] = None
+    rm_code: str | None = None
+    rm_name: str | None = None
+    po_id: str | None = None
+    vendor_id: str | None = None
+    vendor_name: str | None = None
     owner: str
     owner_role: str
     days_stuck: int
@@ -66,7 +66,7 @@ class ChaseActionOut(BaseModel):
     affected_orders: list[str]
     units_unlocked: float
     readiness_points_unlocked: float
-    value_unlocked_inr: Optional[float]
+    value_unlocked_inr: float | None
     urgency_weight: float
     recoverability: float
     rank_score: float
@@ -80,9 +80,9 @@ class PartStatusOut(BaseModel):
     uom: str
     qty_per_fg: float
     required_qty: float
-    reserved_stock_used: Optional[float]
-    free_stock_used: Optional[float]
-    usable_now: Optional[float]
+    reserved_stock_used: float | None
+    free_stock_used: float | None
+    usable_now: float | None
     in_iqc_qty: float
     incoming_expected: float
     shortfall_after_po: float
@@ -103,13 +103,13 @@ class PlanLineOut(BaseModel):
     fg_name: str
     is_past: bool
     planned_qty: float
-    actual_built_qty: Optional[float]
-    can_build_today_units: Optional[float]
+    actual_built_qty: float | None
+    can_build_today_units: float | None
     expected_units: float
     low_units: float
     high_units: float
-    order_value_inr: Optional[float]
-    value_at_risk_inr: Optional[float]
+    order_value_inr: float | None
+    value_at_risk_inr: float | None
     so_status: str
     primary_blocker: str
     why_sentence: str
@@ -191,7 +191,7 @@ class SimulateResponse(BaseModel):
     simulated: ReadinessMetrics
     delta_units: float
     delta_pct_points: float
-    delta_value_at_risk_inr: Optional[float]
+    delta_value_at_risk_inr: float | None
     baseline_actions: list[ChaseActionOut]
     simulated_actions: list[ChaseActionOut]
     resolved_action_ids: list[str]

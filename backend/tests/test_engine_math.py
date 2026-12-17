@@ -2,9 +2,6 @@ from datetime import date, datetime
 from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-
 from app.db.models import Base
 from app.engine.chase import compute_chase_list
 from app.engine.readiness import evaluate_readiness
@@ -16,13 +13,14 @@ from app.engine.types import (
     PoLineInfo,
     QcInfo,
     ReceiptInfo,
-    ScoreParameters,
     SimulationOverrides,
     VendorInfo,
     bundle_to_engine_data,
 )
 from app.ingest.loader import ingest_all
 from app.repositories.as_of_repo import AsOfRepository
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
 
 DATA_DIR = Path(__file__).resolve().parents[2] / "data"
 

@@ -2,14 +2,13 @@ from datetime import date
 from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-
 from app.db.models import Base, ProductionActual
 from app.engine.backtest import fit_calibration_on_history, run_backtest_eval
 from app.engine.types import ActualItem, bundle_to_engine_data
 from app.ingest.loader import ingest_all
 from app.repositories.as_of_repo import AsOfRepository
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
 
 DATA_DIR = Path(__file__).resolve().parents[2] / "data"
 

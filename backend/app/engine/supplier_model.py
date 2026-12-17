@@ -3,7 +3,6 @@ from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from typing import Optional
 
 import numpy as np
 
@@ -19,10 +18,10 @@ class VendorStats:
     n_deliveries: int
     delays: list[int]  # sorted (usable_date - promised_date).days
     delays_arr: np.ndarray
-    mean_delay: Optional[float]
-    median_delay: Optional[float]
-    p90_delay: Optional[float]
-    on_time_rate: Optional[float]  # fraction delay <= 0
+    mean_delay: float | None
+    median_delay: float | None
+    p90_delay: float | None
+    on_time_rate: float | None  # fraction delay <= 0
     qty_checked: float
     qty_passed: float
     shrunk_pass_rate: float

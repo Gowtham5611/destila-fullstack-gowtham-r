@@ -1,14 +1,8 @@
-import statistics
 import time
 from datetime import date
 from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
-
 from app.api.routes import _EVAL_CACHE, warm_startup_caches
 from app.db.models import Base
 from app.db.session import get_db
@@ -18,6 +12,10 @@ from app.engine.types import SimulationOverrides, bundle_to_engine_data
 from app.ingest.loader import ingest_all
 from app.main import app
 from app.repositories.as_of_repo import AsOfRepository
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 
 DATA_DIR = Path(__file__).resolve().parents[2] / "data"
 

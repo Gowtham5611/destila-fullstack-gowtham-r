@@ -14,19 +14,29 @@ interface Props {
 }
 
 export function SimulatorView({ asOf, month, dashboard, presetAction, onClearPreset }: Props) {
-  const [poIds, setPoIds] = useState<string[]>([]);
+  const [poIds, setPoIds] = useState<string[]>(() =>
+    presetAction && presetAction.action_type !== "Approve BOM" && presetAction.po_id ? [presetAction.po_id] : []
+  );
   const [poSearch, setPoSearch] = useState("");
   const [dateShift, setDateShift] = useState(0);
-  const [markArrived, setMarkArrived] = useState(false);
-  const [approvePo, setApprovePo] = useState(false);
-  const [clearIqc, setClearIqc] = useState(false);
+  const [markArrived, setMarkArrived] = useState(() => Boolean(presetAction?.po_id && presetAction.action_type === "Chase Vendor"));
+  const [approvePo, setApprovePo] = useState(() => Boolean(presetAction?.po_id && presetAction.action_type === "Approve PO"));
+  const [clearIqc, setClearIqc] = useState(() => Boolean(presetAction?.po_id && presetAction.action_type === "Clear IQC"));
   const [rejectPct, setRejectPct] = useState(0);
 
-  const [bomFg, setBomFg] = useState("");
+  const [bomFg, setBomFg] = useState(() => (presetAction?.action_type === "Approve BOM" ? presetAction.target_key : ""));
   const [vendorId, setVendorId] = useState("");
   const [vendorMult, setVendorMult] = useState(1.0);
-  const [stockRm, setStockRm] = useState("");
-  const [stockQty, setStockQty] = useState(0);
+  const [stockRm, setStockRm] = useState(() =>
+    presetAction && !presetAction.po_id && presetAction.action_type !== "Approve BOM" && presetAction.rm_code
+      ? presetAction.rm_code
+      : ""
+  );
+  const [stockQty, setStockQty] = useState(() =>
+    presetAction && !presetAction.po_id && presetAction.action_type !== "Approve BOM" && presetAction.rm_code
+      ? Math.max(100, Math.round(presetAction.units_unlocked))
+      : 0
+  );
 
   const [debouncedPayload, setDebouncedPayload] = useState<Record<string, any>>({
     as_of: asOf,
@@ -83,33 +93,7 @@ export function SimulatorView({ asOf, month, dashboard, presetAction, onClearPre
     );
   }, [poCatalog, poSearch]);
 
-  // Apply preset action from Chase List or Overview
-  useEffect(() => {
-    if (!presetAction) return;
-    setDateShift(0);
-    setMarkArrived(false);
-    setApprovePo(false);
-    setClearIqc(false);
-    setRejectPct(0);
-    setBomFg("");
-    setVendorId("");
-    setVendorMult(1.0);
-    setStockRm("");
-    setStockQty(0);
-    if (presetAction.action_type === "Approve BOM") {
-      setBomFg(presetAction.target_key);
-      setPoIds([]);
-    } else if (presetAction.po_id) {
-      setPoIds([presetAction.po_id]);
-      if (presetAction.action_type === "Approve PO") setApprovePo(true);
-      if (presetAction.action_type === "Clear IQC") setClearIqc(true);
-      if (presetAction.action_type === "Chase Vendor") setMarkArrived(true);
-    } else if (presetAction.rm_code) {
-      setStockRm(presetAction.rm_code);
-      setStockQty(Math.max(100, Math.round(presetAction.units_unlocked)));
-    }
-    onClearPreset();
-  }, [presetAction, onClearPreset]);
+  // Note: presetAction initializes state via lazy useState initializers on key change; reset clears it.
 
   // Build debounced simulation payload (250ms) so every control auto-runs smoothly
   useEffect(() => {
@@ -152,6 +136,7 @@ export function SimulatorView({ asOf, month, dashboard, presetAction, onClearPre
     setVendorMult(1.0);
     setStockRm("");
     setStockQty(0);
+    onClearPreset();
   };
 
   // Preset scenario helpers

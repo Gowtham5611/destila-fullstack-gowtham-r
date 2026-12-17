@@ -2,12 +2,8 @@ from datetime import date, datetime
 from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-
 from app.db.models import (
     Base,
-    InventorySnapshot,
     ProductionActual,
     PurchaseOrder,
     PurchaseOrderLine,
@@ -16,6 +12,8 @@ from app.db.models import (
 )
 from app.ingest.loader import ingest_all
 from app.repositories.as_of_repo import AsOfRepository
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
 
 DATA_DIR = Path(__file__).resolve().parents[2] / "data"
 

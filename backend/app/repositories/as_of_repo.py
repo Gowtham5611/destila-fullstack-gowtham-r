@@ -1,11 +1,8 @@
 from dataclasses import dataclass
 from datetime import date, datetime, time
-from typing import Optional
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
-
-from app.repositories.memory_store import get_memory_store
 
 from app.db.models import (
     BomLine,
@@ -25,12 +22,13 @@ from app.db.models import (
     ValueChainInboxItem,
     Vendor,
 )
+from app.repositories.memory_store import get_memory_store
 
 
 @dataclass(frozen=True)
 class SnapshotBundle:
     as_of: date
-    snapshot_date: Optional[date]
+    snapshot_date: date | None
     has_snapshot: bool
     customers: dict[str, Customer]
     vendors: dict[str, Vendor]

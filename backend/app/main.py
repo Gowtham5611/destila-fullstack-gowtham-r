@@ -7,7 +7,7 @@ import uuid
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
@@ -43,7 +43,7 @@ class _RateLimiter:
             return True
 
 
-_rate_limiter = _RateLimiter(max_per_minute=int(os.getenv("DESTILA_RATE_LIMIT_PER_MIN", "2400")))
+_rate_limiter = _RateLimiter(max_per_minute=int(os.getenv("DESTILA_RATE_LIMIT_PER_MIN", "12000")))
 
 
 @asynccontextmanager
@@ -83,56 +83,89 @@ app.add_middleware(
 )
 
 
-@app.middleware("http")
-async def observability_and_security_middleware(request: Request, call_next):
-    req_id = request.headers.get("x-request-id") or uuid.uuid4().hex[:12]
-    client_ip = request.client.host if request.client else "unknown"
+class ObservabilityAndSecurityMiddleware:
+    """Pure ASGI middleware for request IDs, rate limiting, security headers, metrics, and JSON logs."""
 
-    if not _rate_limiter.allow(client_ip):
-        return JSONResponse(
-            status_code=429,
-            content={"detail": "Rate limit exceeded. Please retry shortly.", "request_id": req_id},
-        )
+    def __init__(self, app_inner):
+        self.app = app_inner
 
-    t0 = time.perf_counter()
-    try:
-        response = await call_next(request)
-    except Exception as exc:
-        dur_ms = (time.perf_counter() - t0) * 1000
-        record_http_metric(request.url.path, 500, dur_ms)
-        logger.error(
-            json.dumps(
-                {
-                    "event": "http_error",
-                    "request_id": req_id,
-                    "method": request.method,
-                    "path": request.url.path,
-                    "duration_ms": round(dur_ms, 2),
-                    "error": str(exc),
-                }
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        headers = dict(scope.get("headers") or [])
+        raw_req_id = headers.get(b"x-request-id")
+        req_id = raw_req_id.decode("latin-1") if raw_req_id else uuid.uuid4().hex[:12]
+        client = scope.get("client")
+        client_ip = client[0] if client else "unknown"
+        path = scope.get("path", "/")
+        method = scope.get("method", "GET")
+
+        if not _rate_limiter.allow(client_ip):
+            resp = JSONResponse(
+                status_code=429,
+                content={"detail": "Rate limit exceeded. Please retry shortly.", "request_id": req_id},
             )
-        )
-        raise
+            await resp(scope, receive, send)
+            return
 
-    dur_ms = (time.perf_counter() - t0) * 1000
-    record_http_metric(request.url.path, response.status_code, dur_ms)
-    response.headers["X-Request-ID"] = req_id
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-Frame-Options"] = "DENY"
-    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-    logger.info(
-        json.dumps(
-            {
-                "event": "http_request",
-                "request_id": req_id,
-                "method": request.method,
-                "path": request.url.path,
-                "status": response.status_code,
-                "duration_ms": round(dur_ms, 2),
-            }
-        )
-    )
-    return response
+        t0 = time.perf_counter()
+        status_code = 500
+
+        async def send_wrapper(message):
+            nonlocal status_code
+            if message["type"] == "http.response.start":
+                status_code = message["status"]
+                hdrs = list(message.get("headers") or [])
+                hdrs.extend(
+                    [
+                        (b"x-request-id", req_id.encode("latin-1")),
+                        (b"x-content-type-options", b"nosniff"),
+                        (b"x-frame-options", b"DENY"),
+                        (b"referrer-policy", b"strict-origin-when-cross-origin"),
+                    ]
+                )
+                message["headers"] = hdrs
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_wrapper)
+        except Exception as exc:
+            dur_ms = (time.perf_counter() - t0) * 1000
+            record_http_metric(path, 500, dur_ms)
+            logger.error(
+                json.dumps(
+                    {
+                        "event": "http_error",
+                        "request_id": req_id,
+                        "method": method,
+                        "path": path,
+                        "duration_ms": round(dur_ms, 2),
+                        "error": str(exc),
+                    }
+                )
+            )
+            raise
+
+        dur_ms = (time.perf_counter() - t0) * 1000
+        record_http_metric(path, status_code, dur_ms)
+        if os.getenv("DESTILA_ACCESS_LOG", "1") != "0":
+            logger.info(
+                json.dumps(
+                    {
+                        "event": "http_request",
+                        "request_id": req_id,
+                        "method": method,
+                        "path": path,
+                        "status": status_code,
+                        "duration_ms": round(dur_ms, 2),
+                    }
+                )
+            )
+
+
+app.add_middleware(ObservabilityAndSecurityMiddleware)
 
 
 # Mount under /api/* (standard) and /* (direct path compatibility)

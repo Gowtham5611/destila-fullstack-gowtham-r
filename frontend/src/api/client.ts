@@ -15,7 +15,7 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
     return (await res.json()) as T;
   } catch (err: any) {
     if (err?.name === "AbortError") {
-      throw new Error("Request timed out after 10 seconds. Please retry.");
+      throw new Error("Request timed out after 10 seconds. Please retry.", { cause: err });
     }
     throw err;
   } finally {

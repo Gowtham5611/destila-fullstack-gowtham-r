@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Moon, Search, SlidersHorizontal, Sun, Monitor, X } from "lucide-react";
 import { api } from "./api/client";
@@ -47,15 +47,11 @@ export function App() {
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
 
-  // Reset stale drill-down day/node whenever month or as_of changes
-  useEffect(() => {
-    setDrillNode((prev) => {
-      if (prev.level === "day" && !prev.day.startsWith(`${month}-`)) {
-        return { level: "month" };
-      }
-      return prev;
-    });
-  }, [asOf, month]);
+  // Reset stale drill-down day cleanly whenever month changes
+  const effectiveDrillNode: DrillNode =
+    drillNode.level === "day" && !drillNode.day.startsWith(`${month}-`)
+      ? { level: "month" }
+      : drillNode;
 
   const dashQuery = useQuery<DashboardResponse>({
     queryKey: ["dashboard", asOf, month],
@@ -434,7 +430,7 @@ export function App() {
                   asOf={asOf}
                   month={month}
                   dashboard={dashQuery.data}
-                  node={drillNode}
+                  node={effectiveDrillNode}
                   onNavigate={(n) => setDrillNode(n)}
                 />
               )}
@@ -457,6 +453,7 @@ export function App() {
 
               {tab === "simulate" && (
                 <SimulatorView
+                  key={simPreset ? `${simPreset.action_type}:${simPreset.target_key}` : "default"}
                   asOf={asOf}
                   month={month}
                   dashboard={dashQuery.data}

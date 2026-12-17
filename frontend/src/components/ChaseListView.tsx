@@ -25,7 +25,7 @@ export function ChaseListView({ asOf, month, onSendToSim, onInspectOrder, onInsp
     queryFn: () => api.getActions(asOf, month),
   });
 
-  const actions: ChaseAction[] = query.data?.actions || [];
+  const actions: ChaseAction[] = useMemo(() => query.data?.actions || [], [query.data]);
   const owners = useMemo(() => Array.from(new Set(actions.map((a) => a.owner))).sort(), [actions]);
   const types = useMemo(() => Array.from(new Set(actions.map((a) => a.action_type))).sort(), [actions]);
 

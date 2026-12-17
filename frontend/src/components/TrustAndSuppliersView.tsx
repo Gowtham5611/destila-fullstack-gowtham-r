@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
 import { fmtUnits } from "../utils/format";
@@ -13,11 +13,9 @@ export function TrustAndSuppliersView({
   month: string;
   initialSub: "trust" | "suppliers";
 }) {
-  const [sub, setSub] = useState<"trust" | "suppliers">(initialSub);
-
-  useEffect(() => {
-    setSub(initialSub);
-  }, [initialSub]);
+  const [subOverride, setSubOverride] = useState<{ base: "trust" | "suppliers"; value: "trust" | "suppliers" } | null>(null);
+  const sub = subOverride && subOverride.base === initialSub ? subOverride.value : initialSub;
+  const setSub = (value: "trust" | "suppliers") => setSubOverride({ base: initialSub, value });
 
   const dqQuery = useQuery({
     queryKey: ["data-quality", asOf, month],

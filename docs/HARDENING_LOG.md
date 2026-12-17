@@ -27,3 +27,10 @@
 3. Built responsive mobile UI (`360–430 px`) with fixed bottom tab bar (`Overview`, `Chase`, `Inbox`, `More`), collapsible date/plan/search sheet, sticky drill-down breadcrumb, stacked cards, and inbox mobile detail sheet.
 4. Verified all 7 tabs, zero console/HTTP errors, and zero horizontal overflow (`scrollWidth <= innerWidth`) across `390x844`, `768x1024`, `1366x768`, and `1920x1080` in both light and dark themes via `frontend/e2e/smoke.mjs`.
 5. Saved responsive screenshot matrix to `docs/screens/` and updated the 5 submission screenshots in `submission_template/07_screenshots/` (`01`–`05`, covering light, dark, and `390x844` mobile).
+
+## Priority 4 — Industry-Grade Production, Security, Observability & 100-User Load Test
+1. Hardened `docker-compose.yml`, `backend/Dockerfile`, and `db/session.py` with PostgreSQL pooling (`pool_size=20, max_overflow=10`), pre-fork DB seeding/warmup, 4 Gunicorn/Uvicorn workers, `start_period: 45s` healthchecks, `.env.example`, and production nginx frontend.
+2. Refactored HTTP routes to `async def` + pre-compressed `(raw, gzip)` `SingleFlightCache` hits and replaced `BaseHTTPMiddleware` with pure-ASGI `ObservabilityAndSecurityMiddleware` (`X-Request-ID`, security headers, CORS allowlist, `/metrics`, `/api/health` DB check, JSON logs).
+3. Executed 100-VU concurrent load test (`scripts/load_test.py --users 100 --procs 4 --duration 20`) matching `scripts/locustfile.py`: `272.3 req/s` (`5,809` requests), `0.0%` errors, overall `14.0 ms` p50 / `101.4 ms` p95 (cached `dashboard` `105.5 ms` p95, `simulate` `91.0 ms` p95), documented honestly in `docs/LOAD_TEST.md`.
+4. Added `.github/workflows/ci.yml`, `backend/pyproject.toml`, and `frontend/eslint.config.js` running `ruff`, `mypy`, `pytest --cov=app`, `eslint`, `tsc --noEmit`, `vitest`, `vite build`, `playwright`, and `docker compose config --quiet`.
+5. Verified locally: `ruff` (0 errors), `eslint` (0 errors/0 warnings), `tsc --noEmit` (0 errors), `vitest` (`4/4`), and `pytest` (`28/28` passed, `92%` statement coverage).

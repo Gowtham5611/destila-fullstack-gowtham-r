@@ -1,5 +1,4 @@
 from datetime import date, datetime
-from typing import Optional
 
 from sqlalchemy import Date, DateTime, Float, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -99,9 +98,9 @@ class PurchaseOrder(Base):
     po_id: Mapped[str] = mapped_column(String(32), primary_key=True)
     vendor_id: Mapped[str] = mapped_column(String(32), ForeignKey("vendors.vendor_id"), index=True)
     buyer_id: Mapped[str] = mapped_column(String(32), ForeignKey("people.person_id"), index=True)
-    so_id: Mapped[Optional[str]] = mapped_column(String(32), ForeignKey("sales_orders.so_id"), nullable=True, index=True)
+    so_id: Mapped[str | None] = mapped_column(String(32), ForeignKey("sales_orders.so_id"), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, index=True)
-    approved_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, index=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
     currency: Mapped[str] = mapped_column(String(16))
     status: Mapped[str] = mapped_column(String(32))  # approved / draft
 
@@ -123,7 +122,7 @@ class Receipt(Base):
     __tablename__ = "receipts"
     receipt_id: Mapped[str] = mapped_column(String(32), primary_key=True)
     po_line_id: Mapped[str] = mapped_column(String(64), ForeignKey("purchase_order_lines.po_line_id"), index=True)
-    gate_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    gate_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     grn_date: Mapped[date] = mapped_column(Date, index=True)
     qty: Mapped[float] = mapped_column(Float)
 
@@ -144,7 +143,7 @@ class InventorySnapshot(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     snapshot_date: Mapped[date] = mapped_column(Date, index=True)
     rm_code: Mapped[str] = mapped_column(String(64), ForeignKey("products.product_code"), index=True)
-    so_id: Mapped[Optional[str]] = mapped_column(String(32), ForeignKey("sales_orders.so_id"), nullable=True, index=True)
+    so_id: Mapped[str | None] = mapped_column(String(32), ForeignKey("sales_orders.so_id"), nullable=True, index=True)
     qty_usable: Mapped[float] = mapped_column(Float)
 
     __table_args__ = (Index("ix_inv_snap_date_rm", "snapshot_date", "rm_code"),)
@@ -161,7 +160,7 @@ class ValueChainInboxItem(Base):
     fg_name: Mapped[str] = mapped_column(String(255))
     build_date: Mapped[date] = mapped_column(Date, index=True)
     planned_qty: Mapped[float] = mapped_column(Float)
-    value_at_risk: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    value_at_risk: Mapped[float | None] = mapped_column(Float, nullable=True)
     rm_code: Mapped[str] = mapped_column(String(64), index=True)
     rm_name: Mapped[str] = mapped_column(String(255))
     qty_needed: Mapped[float] = mapped_column(Float)
@@ -171,8 +170,8 @@ class ValueChainInboxItem(Base):
     days_in_stage: Mapped[int] = mapped_column(Integer)
     root_cause: Mapped[str] = mapped_column(String(255))
     severity: Mapped[str] = mapped_column(String(32), index=True)
-    vendor: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
-    po_id: Mapped[Optional[str]] = mapped_column(String(32), nullable=True, index=True)
+    vendor: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    po_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
 
 
 class DataQualityIssue(Base):

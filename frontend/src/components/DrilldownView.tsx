@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
 import type { DashboardResponse, PlanLineDetail } from "../types/api";
@@ -24,10 +24,6 @@ interface Props {
 
 export function DrilldownView({ asOf, month, dashboard, node, onNavigate }: Props) {
   const [selectedLine, setSelectedLine] = useState<PlanLineDetail | null>(null);
-
-  useEffect(() => {
-    setSelectedLine(null);
-  }, [asOf, month, node]);
 
   const query = useQuery({
     queryKey: ["drill", asOf, month, node],
@@ -169,7 +165,11 @@ export function DrilldownView({ asOf, month, dashboard, node, onNavigate }: Prop
             const detail = query.data;
             const lines: PlanLineDetail[] =
               node.level === "day" ? detail.days?.[0]?.lines ?? [] : detail.lines ?? [];
-            const activeLine = selectedLine ?? lines.find((l) => !l.is_past) ?? lines[0] ?? null;
+            const activeLine =
+              (selectedLine && lines.find((x) => x.plan_line_id === selectedLine.plan_line_id)) ??
+              lines.find((l) => !l.is_past) ??
+              lines[0] ??
+              null;
 
             return (
               <>

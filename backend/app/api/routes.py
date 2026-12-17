@@ -1,14 +1,16 @@
+import gzip
 import hashlib
 import json
 import time as pytime
 from collections import defaultdict
+from collections.abc import Callable
 from datetime import date, timedelta
-from typing import Any, Optional
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from sqlalchemy import text
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from app.api.schemas import (
     ChaseActionOut,
@@ -27,7 +29,7 @@ from app.api.schemas import (
 from app.cache import PARAMS_VERSION, readiness_cache
 from app.config import settings
 from app.db.models import ValueChainInboxItem
-from app.db.session import get_db
+from app.db.session import SessionLocal, get_db
 from app.engine.backtest import fit_calibration_on_history, run_backtest_eval
 from app.engine.chase import ChaseAction, compute_chase_list
 from app.engine.inbox_reconcile import reconcile_inbox
@@ -64,7 +66,7 @@ def record_http_metric(path: str, status_code: int, duration_ms: float) -> None:
         ep["errors"] += 1
 
 
-def _parse_as_of(as_of: Optional[str]) -> date:
+def _parse_as_of(as_of: str | None) -> date:
     s = as_of or settings.default_as_of
     try:
         return date.fromisoformat(s)
@@ -72,7 +74,7 @@ def _parse_as_of(as_of: Optional[str]) -> date:
         raise HTTPException(status_code=400, detail=f"Invalid as_of date: {s}") from exc
 
 
-def _default_month(as_of_d: date, month: Optional[str]) -> str:
+def _default_month(as_of_d: date, month: str | None) -> str:
     return month or as_of_d.strftime("%Y-%m")
 
 
@@ -177,7 +179,7 @@ def _db_scope(db: Session) -> tuple[str, bool]:
     bind = db.get_bind()
     url_s = str(bind.url) if bind is not None else "unknown"
     is_mem = ":memory:" in url_s
-    return ("mem" if is_mem else url_s), not is_mem
+    return (f"mem:{id(bind)}" if is_mem else url_s), not is_mem
 
 
 def _get_eval(
@@ -232,13 +234,84 @@ def _confidence_badge(res: ReadinessResult) -> DataConfidenceBadge:
     )
 
 
-def _apply_cache_headers(request: Optional[Request], response: Response, payload_key: str) -> Optional[Response]:
-    etag = f'W/"{hashlib.sha256((PARAMS_VERSION + ":" + payload_key).encode()).hexdigest()[:16]}"'
-    response.headers["ETag"] = etag
-    response.headers["Cache-Control"] = "public, max-age=60"
-    if request is not None and request.headers.get("if-none-match") == etag:
-        return Response(status_code=304, headers={"ETag": etag, "Cache-Control": "public, max-age=60"})
-    return None
+def _encode_pair(obj: Any) -> tuple[bytes, bytes]:
+    raw = json.dumps(obj, default=str).encode("utf-8")
+    gz = gzip.compress(raw, compresslevel=4)
+    return raw, gz
+
+
+def _respond_pair(request: Request | None, pair: tuple[bytes, bytes], headers: dict[str, str]) -> Response:
+    raw, gz = pair
+    if request is not None and len(raw) >= 500 and "gzip" in (request.headers.get("accept-encoding") or "").lower():
+        return Response(
+            content=gz,
+            media_type="application/json",
+            headers={**headers, "Content-Encoding": "gzip", "Vary": "Accept-Encoding"},
+        )
+    return Response(content=raw, media_type="application/json", headers=headers)
+
+
+def _warm_http_entry(db: Session, cache_key: tuple[Any, ...], builder: Callable[[Session], Any]) -> None:
+    db_sig, _ = _db_scope(db)
+    readiness_cache.get_or_compute(
+        ("http_gz", db_sig, *cache_key, PARAMS_VERSION),
+        lambda: _encode_pair(builder(db)),
+        persist_disk=False,
+    )
+
+
+async def _async_cached_json(
+    request: Request,
+    cache_key: tuple[Any, ...],
+    builder: Callable[[Session], Any],
+    *,
+    use_etag: bool = True,
+) -> Response:
+    override = request.app.dependency_overrides.get(get_db)
+    if override is None:
+        db_sig = settings.database_url
+        etag = f'W/"{hashlib.sha256((PARAMS_VERSION + ":" + db_sig + ":" + "|".join(map(str, cache_key))).encode()).hexdigest()[:16]}"'
+        headers = {"ETag": etag, "Cache-Control": "public, max-age=60"} if use_etag else {}
+        if use_etag and request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers=headers)
+        full_key = ("http_gz", db_sig, *cache_key, PARAMS_VERSION)
+        pair = readiness_cache.try_get(full_key)
+        if pair is not None:
+            return _respond_pair(request, pair, headers)
+
+        def _miss() -> tuple[bytes, bytes]:
+            db = SessionLocal()
+            try:
+                return readiness_cache.get_or_compute(full_key, lambda: _encode_pair(builder(db)), persist_disk=False)
+            finally:
+                db.close()
+
+        pair = await run_in_threadpool(_miss)
+        return _respond_pair(request, pair, headers)
+
+    # Test override path (preserves :memory: DB isolation across tests)
+    def _with_override() -> tuple[int, tuple[bytes, bytes] | None, dict[str, str]]:
+        gen = override()
+        db = next(gen)
+        try:
+            db_sig, _ = _db_scope(db)
+            etag = f'W/"{hashlib.sha256((PARAMS_VERSION + ":" + db_sig + ":" + "|".join(map(str, cache_key))).encode()).hexdigest()[:16]}"'
+            headers = {"ETag": etag, "Cache-Control": "public, max-age=60"} if use_etag else {}
+            if use_etag and request.headers.get("if-none-match") == etag:
+                return 304, None, headers
+            full_key = ("http_gz", db_sig, *cache_key, PARAMS_VERSION)
+            pair = readiness_cache.get_or_compute(full_key, lambda: _encode_pair(builder(db)), persist_disk=False)
+            return 200, pair, headers
+        finally:
+            try:
+                next(gen, None)
+            except StopIteration:
+                pass
+
+    status, pair, headers = await run_in_threadpool(_with_override)
+    if status == 304 or pair is None:
+        return Response(status_code=304, headers=headers)
+    return _respond_pair(request, pair, headers)
 
 
 def warm_startup_caches(db: Session) -> dict[str, Any]:
@@ -254,24 +327,46 @@ def warm_startup_caches(db: Session) -> dict[str, Any]:
         _get_eval(db, as_of_d, m, with_chase=True)
     _compute_backtest_cached(db)
     _get_inbox_reconciliation(db)
+    # Pre-warm serialized JSON + gzip HTTP payloads
+    _warm_http_entry(db, ("dashboard", "2026-12-15", "2026-12"), lambda s: _build_dashboard(s, date(2026, 12, 15), "2026-12"))
+    _warm_http_entry(db, ("readiness_days", "2026-12-15", "2026-12", "*"), lambda s: _build_readiness_days(s, date(2026, 12, 15), "2026-12", None))
+    _warm_http_entry(db, ("orders", "2026-12-15", "2026-12", 50, 0), lambda s: _build_orders(s, date(2026, 12, 15), "2026-12", 50, 0))
+    _warm_http_entry(db, ("actions", "2026-12-15", "2026-12", "*", "*", 50, 0), lambda s: _build_actions(s, date(2026, 12, 15), "2026-12", None, None, 50, 0))
+    _warm_http_entry(db, ("inbox", "2026-12-15", "*", "*", "*", "*", "*", "*", 100, 0), lambda s: _build_inbox(s, date(2026, 12, 15), None, None, None, None, None, None, 100, 0))
+    _warm_http_entry(db, ("suppliers", "2026-12-15", "2026-12"), lambda s: _build_suppliers(s, date(2026, 12, 15), "2026-12"))
+    _warm_http_entry(db, ("dq", "2026-12-15", "2026-12"), lambda s: _build_data_quality(s, date(2026, 12, 15), "2026-12"))
+    _warm_http_entry(db, ("backtest", "2026-12-15"), lambda s: _build_backtest(s, "2026-12-15"))
+    _warm_http_entry(db, ("sim_json", SimulateRequest(as_of=date(2026, 12, 15), month="2026-12", approve_po_ids=["PO-4785"]).model_dump_json()), lambda s: _build_simulate(s, SimulateRequest(as_of=date(2026, 12, 15), month="2026-12", approve_po_ids=["PO-4785"])))
     return {"warmed_ms": round((pytime.perf_counter() - t0) * 1000, 1), "cache": readiness_cache.stats()}
 
 
 @router.get("/health")
-def health(db: Session = Depends(get_db)) -> dict[str, Any]:
-    db_ok = True
-    try:
-        db.execute(text("SELECT 1"))
-    except Exception:
-        db_ok = False
-    repo = AsOfRepository(db)
-    return {
-        "status": "ok" if db_ok else "degraded",
-        "db_ok": db_ok,
-        "cache": readiness_cache.stats(),
-        "default_as_of": settings.default_as_of,
-        "available_months": repo.get_available_months(),
-    }
+async def health(request: Request) -> dict[str, Any]:
+    def _check() -> dict[str, Any]:
+        override = request.app.dependency_overrides.get(get_db)
+        gen = override() if override is not None else None
+        db = next(gen) if gen is not None else SessionLocal()
+        db_ok = True
+        months: list[str] = []
+        try:
+            db.execute(text("SELECT 1"))
+            months = AsOfRepository(db).get_available_months()
+        except Exception:
+            db_ok = False
+        finally:
+            if gen is not None:
+                next(gen, None)
+            else:
+                db.close()
+        return {
+            "status": "ok" if db_ok else "degraded",
+            "db_ok": db_ok,
+            "cache": readiness_cache.stats(),
+            "default_as_of": settings.default_as_of,
+            "available_months": months,
+        }
+
+    return await run_in_threadpool(_check)
 
 
 @router.get("/metrics")
@@ -297,20 +392,7 @@ def metrics() -> dict[str, Any]:
     }
 
 
-@router.get("/dashboard", response_model=DashboardResponse)
-def get_dashboard(
-    request: Request,
-    response: Response,
-    as_of: Optional[str] = Query(default=None),
-    month: Optional[str] = Query(default=None),
-    db: Session = Depends(get_db),
-) -> Any:
-    as_of_d = _parse_as_of(as_of)
-    month_s = _default_month(as_of_d, month)
-    not_mod = _apply_cache_headers(request, response, f"dashboard:{as_of_d}:{month_s}")
-    if not_mod is not None:
-        return not_mod
-
+def _build_dashboard(db: Session, as_of_d: date, month_s: str) -> dict[str, Any]:
     repo = AsOfRepository(db)
     res, actions, _ = _get_eval(db, as_of_d, month_s, with_chase=True)
     m = _to_metrics(res.totals)
@@ -389,37 +471,46 @@ def get_dashboard(
         orders=orders_out,
         products=prods_out,
         top_actions=[_to_action_out(a) for a in actions[:10]],
+    ).model_dump()
+
+
+@router.get("/dashboard", response_model=DashboardResponse)
+async def get_dashboard(
+    request: Request,
+    as_of: str | None = Query(default=None),
+    month: str | None = Query(default=None),
+) -> Any:
+    as_of_d = _parse_as_of(as_of)
+    month_s = _default_month(as_of_d, month)
+    return await _async_cached_json(
+        request, ("dashboard", as_of_d.isoformat(), month_s), lambda db: _build_dashboard(db, as_of_d, month_s)
     )
 
 
 @router.get("/readiness")
-def get_readiness(
-    as_of: Optional[str] = Query(default=None),
-    month: Optional[str] = Query(default=None),
-    db: Session = Depends(get_db),
-) -> dict[str, Any]:
+async def get_readiness(
+    request: Request,
+    as_of: str | None = Query(default=None),
+    month: str | None = Query(default=None),
+) -> Any:
     as_of_d = _parse_as_of(as_of)
     month_s = _default_month(as_of_d, month)
-    res, _, _ = _get_eval(db, as_of_d, month_s, with_chase=False)
-    return {
-        "as_of": as_of_d.isoformat(),
-        "month": month_s,
-        "metrics": _to_metrics(res.totals).model_dump(),
-        "plan_integrity": res.plan_integrity.__dict__,
-        "confidence": _confidence_badge(res).model_dump(),
-        "lines": [_to_line_out(l, include_parts=False).model_dump() for l in res.line_results],
-    }
+
+    def _build(db: Session) -> dict[str, Any]:
+        res, _, _ = _get_eval(db, as_of_d, month_s, with_chase=False)
+        return {
+            "as_of": as_of_d.isoformat(),
+            "month": month_s,
+            "metrics": _to_metrics(res.totals).model_dump(),
+            "plan_integrity": res.plan_integrity.__dict__,
+            "confidence": _confidence_badge(res).model_dump(),
+            "lines": [_to_line_out(l, include_parts=False).model_dump() for l in res.line_results],
+        }
+
+    return await _async_cached_json(request, ("readiness", as_of_d.isoformat(), month_s), _build)
 
 
-@router.get("/readiness/days")
-def get_readiness_days(
-    as_of: Optional[str] = Query(default=None),
-    month: Optional[str] = Query(default=None),
-    day: Optional[str] = Query(default=None),
-    db: Session = Depends(get_db),
-) -> dict[str, Any]:
-    as_of_d = _parse_as_of(as_of)
-    month_s = _default_month(as_of_d, month)
+def _build_readiness_days(db: Session, as_of_d: date, month_s: str, day: str | None) -> dict[str, Any]:
     res, _, _ = _get_eval(db, as_of_d, month_s, with_chase=False)
     days_out = []
     for d, is_p, ag, ls, blk, why in res.day_groups:
@@ -438,16 +529,23 @@ def get_readiness_days(
     return {"as_of": as_of_d.isoformat(), "month": month_s, "days": days_out}
 
 
-@router.get("/orders")
-def get_orders(
-    as_of: Optional[str] = Query(default=None),
-    month: Optional[str] = Query(default=None),
-    limit: Optional[int] = Query(default=None, ge=1, le=500),
-    offset: int = Query(default=0, ge=0),
-    db: Session = Depends(get_db),
-) -> dict[str, Any]:
+@router.get("/readiness/days")
+async def get_readiness_days(
+    request: Request,
+    as_of: str | None = Query(default=None),
+    month: str | None = Query(default=None),
+    day: str | None = Query(default=None),
+) -> Any:
     as_of_d = _parse_as_of(as_of)
     month_s = _default_month(as_of_d, month)
+    return await _async_cached_json(
+        request,
+        ("readiness_days", as_of_d.isoformat(), month_s, day or "*"),
+        lambda db: _build_readiness_days(db, as_of_d, month_s, day),
+    )
+
+
+def _build_orders(db: Session, as_of_d: date, month_s: str, limit: int | None, offset: int) -> dict[str, Any]:
     res, _, _ = _get_eval(db, as_of_d, month_s, with_chase=False)
     orders_all = [
         OrderSummaryOut(
@@ -474,271 +572,293 @@ def get_orders(
     }
 
 
-@router.get("/orders/{so_id}")
-def get_order_detail(
-    so_id: str,
-    as_of: Optional[str] = Query(default=None),
-    month: Optional[str] = Query(default=None),
-    db: Session = Depends(get_db),
-) -> dict[str, Any]:
-    as_of_d = _parse_as_of(as_of)
-    month_s = _default_month(as_of_d, month)
-    res, actions, _ = _get_eval(db, as_of_d, month_s, with_chase=True)
-    for oid, ag, ls, blk, why in res.order_groups:
-        if oid == so_id:
-            rel_actions = [_to_action_out(a).model_dump() for a in actions if so_id in a.affected_orders]
-            return {
-                "as_of": as_of_d.isoformat(),
-                "month": month_s,
-                "so_id": oid,
-                "customer_name": ls[0].customer_name,
-                "customer_segment": ls[0].customer_segment,
-                "due_date": ls[0].due_date.isoformat(),
-                "so_status": ls[0].so_status,
-                "metrics": _to_metrics(ag).model_dump(),
-                "primary_blocker": blk,
-                "why_sentence": why,
-                "lines": [_to_line_out(l, include_parts=True).model_dump() for l in ls],
-                "actions": rel_actions,
-            }
-    raise HTTPException(status_code=404, detail=f"Sales order {so_id} not found in {month_s} plan")
-
-
-@router.get("/products/{fg_code}")
-def get_product_detail(
-    fg_code: str,
-    as_of: Optional[str] = Query(default=None),
-    month: Optional[str] = Query(default=None),
-    db: Session = Depends(get_db),
-) -> dict[str, Any]:
-    as_of_d = _parse_as_of(as_of)
-    month_s = _default_month(as_of_d, month)
-    res, _, data = _get_eval(db, as_of_d, month_s, with_chase=False)
-    for code, ag, ls, blk, why in res.product_groups:
-        if code == fg_code:
-            bom_items = [
-                {
-                    "rm_code": b.rm_code,
-                    "rm_name": data.products[b.rm_code][0] if b.rm_code in data.products else b.rm_code,
-                    "qty_per_fg": b.qty_per_fg,
-                    "bom_status": b.bom_status,
-                }
-                for b in data.bom_by_fg.get(fg_code, [])
-            ]
-            return {
-                "as_of": as_of_d.isoformat(),
-                "month": month_s,
-                "fg_code": fg_code,
-                "fg_name": ls[0].fg_name,
-                "category": ls[0].fg_category,
-                "bom_approved": ls[0].bom_approved,
-                "metrics": _to_metrics(ag).model_dump(),
-                "primary_blocker": blk,
-                "why_sentence": why,
-                "bom": bom_items,
-                "lines": [_to_line_out(l, include_parts=True).model_dump() for l in ls],
-            }
-    raise HTTPException(status_code=404, detail=f"Product {fg_code} not found in {month_s} plan")
-
-
-@router.get("/materials/{rm_code}")
-def get_material_detail(
-    rm_code: str,
-    as_of: Optional[str] = Query(default=None),
-    month: Optional[str] = Query(default=None),
-    db: Session = Depends(get_db),
-) -> dict[str, Any]:
-    as_of_d = _parse_as_of(as_of)
-    month_s = _default_month(as_of_d, month)
-    res, _, data = _get_eval(db, as_of_d, month_s, with_chase=False)
-    if rm_code not in data.products:
-        raise HTTPException(status_code=404, detail=f"Material {rm_code} not found")
-    pinfo = data.products[rm_code]
-
-    reserved_entries = [
-        {"so_id": so, "qty_usable": q}
-        for (rc, so), q in sorted(data.reserved_stock.items())
-        if rc == rm_code and q > 0
-    ]
-    free_qty = data.free_stock.get(rm_code, 0.0) if data.has_snapshot else None
-
-    recs_by_pol: dict[str, list[Any]] = defaultdict(list)
-    for r in data.receipts:
-        recs_by_pol[r.po_line_id].append(r)
-
-    po_lines = []
-    for pol in data.purchase_order_lines:
-        if pol.rm_code != rm_code:
-            continue
-        po = data.purchase_orders.get(pol.po_id)
-        if not po:
-            continue
-        v = data.vendors.get(po.vendor_id)
-        recs = recs_by_pol.get(pol.po_line_id, [])
-        passed = sum(data.quality_checks[r.receipt_id].qty_passed for r in recs if r.receipt_id in data.quality_checks)
-        waiting = sum(r.qty for r in recs if r.receipt_id not in data.quality_checks)
-        po_lines.append(
-            {
-                "po_id": po.po_id,
-                "po_line_id": pol.po_line_id,
-                "so_id": po.so_id,
-                "vendor_id": po.vendor_id,
-                "vendor_name": v.name if v else po.vendor_id,
-                "buyer": data.people[po.buyer_id][0] if po.buyer_id in data.people else po.buyer_id,
-                "created_at": po.created_at.isoformat(),
-                "approved_at": po.approved_at.isoformat() if po.approved_at else None,
-                "promised_date": pol.promised_date.isoformat(),
-                "ordered_qty": pol.qty,
-                "passed_qty": passed,
-                "waiting_iqc_qty": waiting,
-                "outstanding_qty": max(0.0, pol.qty - passed - waiting),
-                "unit_price_inr": pol.unit_price,
-                "currency": po.currency,
-            }
-        )
-
-    demand_lines = []
-    for l in res.line_results:
-        for part in l.parts:
-            if part.rm_code == rm_code:
-                demand_lines.append(
-                    {
-                        "plan_line_id": l.plan_line_id,
-                        "build_date": l.build_date.isoformat(),
-                        "so_id": l.so_id,
-                        "fg_code": l.fg_code,
-                        "required_qty": part.required_qty,
-                        "usable_now": part.usable_now,
-                        "incoming_expected": part.incoming_expected,
-                        "shortfall_after_po": part.shortfall_after_po,
-                        "stage": part.stage,
-                        "limiting_factor": part.limiting_factor,
-                        "reason": part.reason,
-                    }
-                )
-
-    return {
-        "as_of": as_of_d.isoformat(),
-        "month": month_s,
-        "rm_code": rm_code,
-        "rm_name": pinfo[0],
-        "category": pinfo[2],
-        "uom": pinfo[3],
-        "snapshot_date": data.snapshot_date.isoformat() if data.snapshot_date else None,
-        "free_stock": free_qty,
-        "reserved_stock": reserved_entries,
-        "po_lines": po_lines,
-        "demand_lines": demand_lines,
-    }
-
-
-@router.get("/purchase-orders/{po_id}")
-def get_po_detail(
-    po_id: str,
-    as_of: Optional[str] = Query(default=None),
-    month: Optional[str] = Query(default=None),
-    db: Session = Depends(get_db),
-) -> dict[str, Any]:
-    as_of_d = _parse_as_of(as_of)
-    month_s = _default_month(as_of_d, month)
-    res, _, data = _get_eval(db, as_of_d, month_s, with_chase=False)
-    po = data.purchase_orders.get(po_id)
-    if not po:
-        raise HTTPException(status_code=404, detail=f"Purchase order {po_id} not found before {as_of_d}")
-
-    v = data.vendors.get(po.vendor_id)
-    vs = res.supplier_model.vendor_stats.get(po.vendor_id)
-    buyer = data.people.get(po.buyer_id)
-    lines = [pl for pl in data.purchase_order_lines if pl.po_id == po_id]
-    recs_by_pol: dict[str, list[Any]] = defaultdict(list)
-    for r in data.receipts:
-        recs_by_pol[r.po_line_id].append(r)
-
-    line_details = []
-    for pl in lines:
-        recs = recs_by_pol.get(pl.po_line_id, [])
-        rec_out = []
-        passed = 0.0
-        waiting = 0.0
-        for r in recs:
-            qc = data.quality_checks.get(r.receipt_id)
-            if qc:
-                passed += qc.qty_passed
-            else:
-                waiting += r.qty
-            rec_out.append(
-                {
-                    "receipt_id": r.receipt_id,
-                    "gate_date": r.gate_date.isoformat() if r.gate_date else None,
-                    "grn_date": r.grn_date.isoformat(),
-                    "qty": r.qty,
-                    "qc_status": "Passed/Checked" if qc else "Waiting for quality check",
-                    "qty_passed": qc.qty_passed if qc else None,
-                    "qty_rejected": qc.qty_rejected if qc else None,
-                    "checked_at": qc.checked_at.isoformat() if qc else None,
-                }
-            )
-        p_14d = res.supplier_model.p_po_line_usable_by(
-            vendor_id=po.vendor_id,
-            promised_date=pl.promised_date,
-            build_date=as_of_d + timedelta(days=14),
-            is_approved=po.approved_at is not None,
-            is_partly_received=0.0 < sum(r.qty for r in recs) < pl.qty,
-        )
-        line_details.append(
-            {
-                "po_line_id": pl.po_line_id,
-                "rm_code": pl.rm_code,
-                "rm_name": data.products[pl.rm_code][0] if pl.rm_code in data.products else pl.rm_code,
-                "qty": pl.qty,
-                "unit_price_inr": pl.unit_price,
-                "promised_date": pl.promised_date.isoformat(),
-                "days_past_promise": (as_of_d - pl.promised_date).days,
-                "passed_qty": passed,
-                "waiting_iqc_qty": waiting,
-                "outstanding_qty": max(0.0, pl.qty - passed),
-                "p_usable_within_14d": round(p_14d, 3),
-                "receipts": rec_out,
-            }
-        )
-
-    return {
-        "as_of": as_of_d.isoformat(),
-        "po_id": po.po_id,
-        "so_id": po.so_id,
-        "vendor": {
-            "vendor_id": po.vendor_id,
-            "name": v.name if v else po.vendor_id,
-            "country": v.country if v else "",
-            "lane": v.lane if v else "",
-            "n_deliveries": vs.n_deliveries if vs else 0,
-            "median_delay_days": vs.median_delay if vs else None,
-            "p90_delay_days": vs.p90_delay if vs else None,
-            "shrunk_pass_rate_pct": round(vs.shrunk_pass_rate * 100, 2) if vs else None,
-        },
-        "buyer": buyer[0] if buyer else po.buyer_id,
-        "created_at": po.created_at.isoformat(),
-        "approved_at": po.approved_at.isoformat() if po.approved_at else None,
-        "status": po.status,
-        "currency": po.currency,
-        "lines": line_details,
-    }
-
-
-@router.get("/suppliers")
-def get_suppliers(
+@router.get("/orders")
+async def get_orders(
     request: Request,
-    response: Response,
-    as_of: Optional[str] = Query(default=None),
-    month: Optional[str] = Query(default=None),
-    db: Session = Depends(get_db),
+    as_of: str | None = Query(default=None),
+    month: str | None = Query(default=None),
+    limit: int | None = Query(default=None, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
 ) -> Any:
     as_of_d = _parse_as_of(as_of)
     month_s = _default_month(as_of_d, month)
-    not_mod = _apply_cache_headers(request, response, f"suppliers:{as_of_d}:{month_s}")
-    if not_mod is not None:
-        return not_mod
+    return await _async_cached_json(
+        request,
+        ("orders", as_of_d.isoformat(), month_s, limit or "*", offset),
+        lambda db: _build_orders(db, as_of_d, month_s, limit, offset),
+    )
 
+
+@router.get("/orders/{so_id}")
+async def get_order_detail(
+    so_id: str,
+    request: Request,
+    as_of: str | None = Query(default=None),
+    month: str | None = Query(default=None),
+) -> Any:
+    as_of_d = _parse_as_of(as_of)
+    month_s = _default_month(as_of_d, month)
+
+    def _build(db: Session) -> dict[str, Any]:
+        res, actions, _ = _get_eval(db, as_of_d, month_s, with_chase=True)
+        match = next(((oid, ag, ls, blk, why) for oid, ag, ls, blk, why in res.order_groups if oid == so_id), None)
+        if match is None:
+            raise HTTPException(status_code=404, detail=f"Sales order {so_id} not found in {month_s} plan")
+        oid, ag, ls, blk, why = match
+        rel_actions = [_to_action_out(a).model_dump() for a in actions if so_id in a.affected_orders]
+        return {
+            "as_of": as_of_d.isoformat(),
+            "month": month_s,
+            "so_id": oid,
+            "customer_name": ls[0].customer_name,
+            "customer_segment": ls[0].customer_segment,
+            "due_date": ls[0].due_date.isoformat(),
+            "so_status": ls[0].so_status,
+            "metrics": _to_metrics(ag).model_dump(),
+            "primary_blocker": blk,
+            "why_sentence": why,
+            "lines": [_to_line_out(l, include_parts=True).model_dump() for l in ls],
+            "actions": rel_actions,
+        }
+
+    return await _async_cached_json(request, ("order_detail", as_of_d.isoformat(), month_s, so_id), _build)
+
+
+@router.get("/products/{fg_code}")
+async def get_product_detail(
+    fg_code: str,
+    request: Request,
+    as_of: str | None = Query(default=None),
+    month: str | None = Query(default=None),
+) -> Any:
+    as_of_d = _parse_as_of(as_of)
+    month_s = _default_month(as_of_d, month)
+
+    def _build(db: Session) -> dict[str, Any]:
+        res, _, data = _get_eval(db, as_of_d, month_s, with_chase=False)
+        match = next(((code, ag, ls, blk, why) for code, ag, ls, blk, why in res.product_groups if code == fg_code), None)
+        if match is None:
+            raise HTTPException(status_code=404, detail=f"Product {fg_code} not found in {month_s} plan")
+        _code, ag, ls, blk, why = match
+        bom_items = [
+            {
+                "rm_code": b.rm_code,
+                "rm_name": data.products[b.rm_code][0] if b.rm_code in data.products else b.rm_code,
+                "qty_per_fg": b.qty_per_fg,
+                "bom_status": b.bom_status,
+            }
+            for b in data.bom_by_fg.get(fg_code, [])
+        ]
+        return {
+            "as_of": as_of_d.isoformat(),
+            "month": month_s,
+            "fg_code": fg_code,
+            "fg_name": ls[0].fg_name,
+            "category": ls[0].fg_category,
+            "bom_approved": ls[0].bom_approved,
+            "metrics": _to_metrics(ag).model_dump(),
+            "primary_blocker": blk,
+            "why_sentence": why,
+            "bom": bom_items,
+            "lines": [_to_line_out(l, include_parts=True).model_dump() for l in ls],
+        }
+
+    return await _async_cached_json(request, ("product_detail", as_of_d.isoformat(), month_s, fg_code), _build)
+
+
+@router.get("/materials/{rm_code}")
+async def get_material_detail(
+    rm_code: str,
+    request: Request,
+    as_of: str | None = Query(default=None),
+    month: str | None = Query(default=None),
+) -> Any:
+    as_of_d = _parse_as_of(as_of)
+    month_s = _default_month(as_of_d, month)
+
+    def _build(db: Session) -> dict[str, Any]:
+        res, _, data = _get_eval(db, as_of_d, month_s, with_chase=False)
+        if rm_code not in data.products:
+            raise HTTPException(status_code=404, detail=f"Material {rm_code} not found")
+        pinfo = data.products[rm_code]
+
+        reserved_entries = [
+            {"so_id": so, "qty_usable": q}
+            for (rc, so), q in sorted(data.reserved_stock.items())
+            if rc == rm_code and q > 0
+        ]
+        free_qty = data.free_stock.get(rm_code, 0.0) if data.has_snapshot else None
+
+        recs_by_pol: dict[str, list[Any]] = defaultdict(list)
+        for r in data.receipts:
+            recs_by_pol[r.po_line_id].append(r)
+
+        po_lines = []
+        for pol in data.purchase_order_lines:
+            if pol.rm_code != rm_code:
+                continue
+            po = data.purchase_orders.get(pol.po_id)
+            if not po:
+                continue
+            v = data.vendors.get(po.vendor_id)
+            recs = recs_by_pol.get(pol.po_line_id, [])
+            passed = sum(data.quality_checks[r.receipt_id].qty_passed for r in recs if r.receipt_id in data.quality_checks)
+            waiting = sum(r.qty for r in recs if r.receipt_id not in data.quality_checks)
+            po_lines.append(
+                {
+                    "po_id": po.po_id,
+                    "po_line_id": pol.po_line_id,
+                    "so_id": po.so_id,
+                    "vendor_id": po.vendor_id,
+                    "vendor_name": v.name if v else po.vendor_id,
+                    "buyer": data.people[po.buyer_id][0] if po.buyer_id in data.people else po.buyer_id,
+                    "created_at": po.created_at.isoformat(),
+                    "approved_at": po.approved_at.isoformat() if po.approved_at else None,
+                    "promised_date": pol.promised_date.isoformat(),
+                    "ordered_qty": pol.qty,
+                    "passed_qty": passed,
+                    "waiting_iqc_qty": waiting,
+                    "outstanding_qty": max(0.0, pol.qty - passed - waiting),
+                    "unit_price_inr": pol.unit_price,
+                    "currency": po.currency,
+                }
+            )
+
+        demand_lines = []
+        for l in res.line_results:
+            for part in l.parts:
+                if part.rm_code == rm_code:
+                    demand_lines.append(
+                        {
+                            "plan_line_id": l.plan_line_id,
+                            "build_date": l.build_date.isoformat(),
+                            "so_id": l.so_id,
+                            "fg_code": l.fg_code,
+                            "required_qty": part.required_qty,
+                            "usable_now": part.usable_now,
+                            "incoming_expected": part.incoming_expected,
+                            "shortfall_after_po": part.shortfall_after_po,
+                            "stage": part.stage,
+                            "limiting_factor": part.limiting_factor,
+                            "reason": part.reason,
+                        }
+                    )
+
+        return {
+            "as_of": as_of_d.isoformat(),
+            "month": month_s,
+            "rm_code": rm_code,
+            "rm_name": pinfo[0],
+            "category": pinfo[2],
+            "uom": pinfo[3],
+            "snapshot_date": data.snapshot_date.isoformat() if data.snapshot_date else None,
+            "free_stock": free_qty,
+            "reserved_stock": reserved_entries,
+            "po_lines": po_lines,
+            "demand_lines": demand_lines,
+        }
+
+    return await _async_cached_json(request, ("material_detail", as_of_d.isoformat(), month_s, rm_code), _build)
+
+
+@router.get("/purchase-orders/{po_id}")
+async def get_po_detail(
+    po_id: str,
+    request: Request,
+    as_of: str | None = Query(default=None),
+    month: str | None = Query(default=None),
+) -> Any:
+    as_of_d = _parse_as_of(as_of)
+    month_s = _default_month(as_of_d, month)
+
+    def _build(db: Session) -> dict[str, Any]:
+        res, _, data = _get_eval(db, as_of_d, month_s, with_chase=False)
+        po = data.purchase_orders.get(po_id)
+        if not po:
+            raise HTTPException(status_code=404, detail=f"Purchase order {po_id} not found before {as_of_d}")
+
+        v = data.vendors.get(po.vendor_id)
+        vs = res.supplier_model.vendor_stats.get(po.vendor_id)
+        buyer = data.people.get(po.buyer_id)
+        lines = [pl for pl in data.purchase_order_lines if pl.po_id == po_id]
+        recs_by_pol: dict[str, list[Any]] = defaultdict(list)
+        for r in data.receipts:
+            recs_by_pol[r.po_line_id].append(r)
+
+        line_details = []
+        for pl in lines:
+            recs = recs_by_pol.get(pl.po_line_id, [])
+            rec_out = []
+            passed = 0.0
+            waiting = 0.0
+            for r in recs:
+                qc = data.quality_checks.get(r.receipt_id)
+                if qc:
+                    passed += qc.qty_passed
+                else:
+                    waiting += r.qty
+                rec_out.append(
+                    {
+                        "receipt_id": r.receipt_id,
+                        "gate_date": r.gate_date.isoformat() if r.gate_date else None,
+                        "grn_date": r.grn_date.isoformat(),
+                        "qty": r.qty,
+                        "qc_status": "Passed/Checked" if qc else "Waiting for quality check",
+                        "qty_passed": qc.qty_passed if qc else None,
+                        "qty_rejected": qc.qty_rejected if qc else None,
+                        "checked_at": qc.checked_at.isoformat() if qc else None,
+                    }
+                )
+            p_14d = res.supplier_model.p_po_line_usable_by(
+                vendor_id=po.vendor_id,
+                promised_date=pl.promised_date,
+                build_date=as_of_d + timedelta(days=14),
+                is_approved=po.approved_at is not None,
+                is_partly_received=0.0 < sum(r.qty for r in recs) < pl.qty,
+            )
+            line_details.append(
+                {
+                    "po_line_id": pl.po_line_id,
+                    "rm_code": pl.rm_code,
+                    "rm_name": data.products[pl.rm_code][0] if pl.rm_code in data.products else pl.rm_code,
+                    "qty": pl.qty,
+                    "unit_price_inr": pl.unit_price,
+                    "promised_date": pl.promised_date.isoformat(),
+                    "days_past_promise": (as_of_d - pl.promised_date).days,
+                    "passed_qty": passed,
+                    "waiting_iqc_qty": waiting,
+                    "outstanding_qty": max(0.0, pl.qty - passed),
+                    "p_usable_within_14d": round(p_14d, 3),
+                    "receipts": rec_out,
+                }
+            )
+
+        return {
+            "as_of": as_of_d.isoformat(),
+            "po_id": po.po_id,
+            "so_id": po.so_id,
+            "vendor": {
+                "vendor_id": po.vendor_id,
+                "name": v.name if v else po.vendor_id,
+                "country": v.country if v else "",
+                "lane": v.lane if v else "",
+                "n_deliveries": vs.n_deliveries if vs else 0,
+                "median_delay_days": vs.median_delay if vs else None,
+                "p90_delay_days": vs.p90_delay if vs else None,
+                "shrunk_pass_rate_pct": round(vs.shrunk_pass_rate * 100, 2) if vs else None,
+            },
+            "buyer": buyer[0] if buyer else po.buyer_id,
+            "created_at": po.created_at.isoformat(),
+            "approved_at": po.approved_at.isoformat() if po.approved_at else None,
+            "status": po.status,
+            "currency": po.currency,
+            "lines": line_details,
+        }
+
+    return await _async_cached_json(request, ("po_detail", as_of_d.isoformat(), month_s, po_id), _build)
+
+
+def _build_suppliers(db: Session, as_of_d: date, month_s: str) -> dict[str, Any]:
     res, _, _ = _get_eval(db, as_of_d, month_s, with_chase=False)
     open_pos_by_v: dict[str, int] = defaultdict(int)
     for meta in res.po_state.values():
@@ -768,24 +888,22 @@ def get_suppliers(
     return {"as_of": as_of_d.isoformat(), "suppliers": suppliers}
 
 
-@router.get("/actions")
-def get_actions(
+@router.get("/suppliers")
+async def get_suppliers(
     request: Request,
-    response: Response,
-    as_of: Optional[str] = Query(default=None),
-    month: Optional[str] = Query(default=None),
-    owner: Optional[str] = Query(default=None),
-    action_type: Optional[str] = Query(default=None),
-    limit: Optional[int] = Query(default=None, ge=1, le=500),
-    offset: int = Query(default=0, ge=0),
-    db: Session = Depends(get_db),
+    as_of: str | None = Query(default=None),
+    month: str | None = Query(default=None),
 ) -> Any:
     as_of_d = _parse_as_of(as_of)
     month_s = _default_month(as_of_d, month)
-    not_mod = _apply_cache_headers(request, response, f"actions:{as_of_d}:{month_s}:{owner}:{action_type}:{limit}:{offset}")
-    if not_mod is not None:
-        return not_mod
+    return await _async_cached_json(
+        request, ("suppliers", as_of_d.isoformat(), month_s), lambda db: _build_suppliers(db, as_of_d, month_s)
+    )
 
+
+def _build_actions(
+    db: Session, as_of_d: date, month_s: str, owner: str | None, action_type: str | None, limit: int | None, offset: int
+) -> dict[str, Any]:
     _, actions, _ = _get_eval(db, as_of_d, month_s, with_chase=True)
     out = [_to_action_out(a).model_dump() for a in actions]
     if owner:
@@ -797,8 +915,26 @@ def get_actions(
     return {"as_of": as_of_d.isoformat(), "month": month_s, "total": total, "actions": sliced}
 
 
-@router.post("/simulate", response_model=SimulateResponse)
-def post_simulate(req: SimulateRequest, db: Session = Depends(get_db)) -> SimulateResponse:
+@router.get("/actions")
+async def get_actions(
+    request: Request,
+    as_of: str | None = Query(default=None),
+    month: str | None = Query(default=None),
+    owner: str | None = Query(default=None),
+    action_type: str | None = Query(default=None),
+    limit: int | None = Query(default=None, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+) -> Any:
+    as_of_d = _parse_as_of(as_of)
+    month_s = _default_month(as_of_d, month)
+    return await _async_cached_json(
+        request,
+        ("actions", as_of_d.isoformat(), month_s, owner or "*", action_type or "*", limit or "*", offset),
+        lambda db: _build_actions(db, as_of_d, month_s, owner, action_type, limit, offset),
+    )
+
+
+def _build_simulate(db: Session, req: SimulateRequest) -> dict[str, Any]:
     base_res, base_actions, data = _get_eval(db, req.as_of, req.month, with_chase=True)
     ov = SimulationOverrides(
         approve_bom_fgs=set(req.approve_bom_fgs),
@@ -853,6 +989,16 @@ def post_simulate(req: SimulateRequest, db: Session = Depends(get_db)) -> Simula
         baseline_actions=[_to_action_out(a) for a in base_actions[:15]],
         simulated_actions=[_to_action_out(a) for a in sim_actions[:15]],
         resolved_action_ids=resolved,
+    ).model_dump()
+
+
+@router.post("/simulate", response_model=SimulateResponse)
+async def post_simulate(req: SimulateRequest, request: Request) -> Any:
+    return await _async_cached_json(
+        request,
+        ("sim_json", req.model_dump_json()),
+        lambda db: _build_simulate(db, req),
+        use_etag=False,
     )
 
 
@@ -885,22 +1031,23 @@ def _compute_backtest_cached(db: Session) -> dict[str, Any]:
     return readiness_cache.get_or_compute(key, _compute, persist_disk=persist)
 
 
-@router.get("/backtest")
-def get_backtest(
-    request: Request,
-    response: Response,
-    as_of: Optional[str] = Query(default=None),
-    db: Session = Depends(get_db),
-) -> Any:
-    not_mod = _apply_cache_headers(request, response, f"backtest:{PARAMS_VERSION}")
-    if not_mod is not None:
-        return not_mod
-
+def _build_backtest(db: Session, req_as_of: str) -> dict[str, Any]:
     bt = _compute_backtest_cached(db)
     return {
-        "requested_as_of": as_of or settings.default_as_of,
+        "requested_as_of": req_as_of,
         **bt,
     }
+
+
+@router.get("/backtest")
+async def get_backtest(
+    request: Request,
+    as_of: str | None = Query(default=None),
+) -> Any:
+    req_as_of = as_of or settings.default_as_of
+    return await _async_cached_json(
+        request, ("backtest", req_as_of), lambda db: _build_backtest(db, req_as_of)
+    )
 
 
 def _get_inbox_reconciliation(db: Session) -> dict[str, Any]:
@@ -917,20 +1064,18 @@ def _get_inbox_reconciliation(db: Session) -> dict[str, Any]:
     return readiness_cache.get_or_compute(key, _compute, persist_disk=persist)
 
 
-@router.get("/inbox")
-def get_inbox(
-    as_of: Optional[str] = Query(default=None),
-    severity: Optional[str] = Query(default=None),
-    stage: Optional[str] = Query(default=None),
-    owner: Optional[str] = Query(default=None),
-    vendor: Optional[str] = Query(default=None),
-    customer: Optional[str] = Query(default=None),
-    q: Optional[str] = Query(default=None),
-    limit: Optional[int] = Query(default=None, ge=1, le=1000),
-    offset: int = Query(default=0, ge=0),
-    db: Session = Depends(get_db),
+def _build_inbox(
+    db: Session,
+    as_of_d: date,
+    severity: str | None,
+    stage: str | None,
+    owner: str | None,
+    vendor: str | None,
+    customer: str | None,
+    q: str | None,
+    limit: int | None,
+    offset: int,
 ) -> dict[str, Any]:
-    as_of_d = _parse_as_of(as_of)
     repo = AsOfRepository(db)
     all_items = repo.get_inbox_items()
     reconciliation = _get_inbox_reconciliation(db)
@@ -1029,6 +1174,27 @@ def get_inbox(
     }
 
 
+@router.get("/inbox")
+async def get_inbox(
+    request: Request,
+    as_of: str | None = Query(default=None),
+    severity: str | None = Query(default=None),
+    stage: str | None = Query(default=None),
+    owner: str | None = Query(default=None),
+    vendor: str | None = Query(default=None),
+    customer: str | None = Query(default=None),
+    q: str | None = Query(default=None),
+    limit: int | None = Query(default=None, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
+) -> Any:
+    as_of_d = _parse_as_of(as_of)
+    return await _async_cached_json(
+        request,
+        ("inbox", as_of_d.isoformat(), severity or "*", stage or "*", owner or "*", vendor or "*", customer or "*", q or "*", limit or "*", offset),
+        lambda db: _build_inbox(db, as_of_d, severity, stage, owner, vendor, customer, q, limit, offset),
+    )
+
+
 def _recommend_inbox_action(x: ValueChainInboxItem) -> str:
     if x.stage == "BOM not approved":
         return f"Escalate to {x.owner} to sign off BOM for {x.fg_code} immediately."
@@ -1043,20 +1209,7 @@ def _recommend_inbox_action(x: ValueChainInboxItem) -> str:
     return f"Review rejection/shortage on {x.po_id or x.rm_code} with {x.owner} and raise replacement PO."
 
 
-@router.get("/data-quality")
-def get_data_quality(
-    request: Request,
-    response: Response,
-    as_of: Optional[str] = Query(default=None),
-    month: Optional[str] = Query(default=None),
-    db: Session = Depends(get_db),
-) -> Any:
-    as_of_d = _parse_as_of(as_of)
-    month_s = _default_month(as_of_d, month)
-    not_mod = _apply_cache_headers(request, response, f"dq:{as_of_d}:{month_s}")
-    if not_mod is not None:
-        return not_mod
-
+def _build_data_quality(db: Session, as_of_d: date, month_s: str) -> dict[str, Any]:
     repo = AsOfRepository(db)
     res, _, _ = _get_eval(db, as_of_d, month_s, with_chase=False)
     issues = repo.get_data_quality_issues()
@@ -1086,3 +1239,16 @@ def get_data_quality(
             for i in issues
         ],
     }
+
+
+@router.get("/data-quality")
+async def get_data_quality(
+    request: Request,
+    as_of: str | None = Query(default=None),
+    month: str | None = Query(default=None),
+) -> Any:
+    as_of_d = _parse_as_of(as_of)
+    month_s = _default_month(as_of_d, month)
+    return await _async_cached_json(
+        request, ("dq", as_of_d.isoformat(), month_s), lambda db: _build_data_quality(db, as_of_d, month_s)
+    )
