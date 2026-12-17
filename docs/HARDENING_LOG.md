@@ -20,3 +20,10 @@
 3. Added Top-15 + collapsed `< 0.1 pt` minor actions and vendor/part grouping to Chase List, searchable PO/RM dropdowns + 3 presets + debounced auto-run + sticky before/after header to What-If.
 4. Added one-click CSV and Print/PDF exports, global `SO / PO / part / vendor` jump search, and expandable reconciliation summary in Inbox.
 5. Verified production Vite build (`tsc -b && vite build`) and Vitest unit/smoke suite (`4/4` passing).
+
+## Priority 3 — Light/Dark Theme & Mobile Responsiveness
+1. Implemented CSS variable design tokens for `light`, `dark`, and `system` themes applied pre-paint in `index.html` (`useTheme.ts`), keeping all cards, charts, status badges, and hero contrast compliant.
+2. Verified WCAG AA contrast pairs programmatically in Vitest (`App.test.tsx`) and added keyboard focus rings, `aria-label`s, and `prefers-reduced-motion` support.
+3. Built responsive mobile UI (`360–430 px`) with fixed bottom tab bar (`Overview`, `Chase`, `Inbox`, `More`), collapsible date/plan/search sheet, sticky drill-down breadcrumb, stacked cards, and inbox mobile detail sheet.
+4. Verified all 7 tabs, zero console/HTTP errors, and zero horizontal overflow (`scrollWidth <= innerWidth`) across `390x844`, `768x1024`, `1366x768`, and `1920x1080` in both light and dark themes via `frontend/e2e/smoke.mjs`.
+5. Saved responsive screenshot matrix to `docs/screens/` and updated the 5 submission screenshots in `submission_template/07_screenshots/` (`01`–`05`, covering light, dark, and `390x844` mobile).
