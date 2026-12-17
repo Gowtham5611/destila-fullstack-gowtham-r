@@ -9,6 +9,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from sqlalchemy import text
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
@@ -181,7 +182,12 @@ def _to_line_out(l: LineEval, include_parts: bool = False) -> PlanLineOut:
 
 def _db_scope(db: Session) -> tuple[str, bool]:
     bind = db.get_bind()
-    url_s = str(bind.url) if bind is not None else "unknown"
+    if isinstance(bind, Engine):
+        url_s = str(bind.url)
+    elif bind is not None:
+        url_s = str(bind.engine.url)
+    else:
+        url_s = "unknown"
     is_mem = ":memory:" in url_s
     return (f"mem:{id(bind)}" if is_mem else url_s), not is_mem
 
@@ -877,7 +883,7 @@ def _build_suppliers(db: Session, as_of_d: date, month_s: str) -> dict[str, Any]
     for meta in res.po_state.values():
         open_pos_by_v[meta["vendor_id"]] += 1
 
-    suppliers = []
+    suppliers: list[dict[str, Any]] = []
     sm = res.supplier_model
     g_delays = sm.global_delays
     g_med = float(g_delays[len(g_delays) // 2]) if g_delays else 0.0
@@ -1415,7 +1421,7 @@ def _build_allocation_compare(db: Session, as_of_d: date, month_s: str) -> dict[
     due_by_ord = {so_id: (ag, ls) for so_id, ag, ls, _, _ in res_due.order_groups}
     val_by_ord = {so_id: (ag, ls) for so_id, ag, ls, _, _ in res_val.order_groups}
 
-    order_diffs = []
+    order_diffs: list[dict[str, Any]] = []
     gained = 0
     lost = 0
     for so_id, (ag_d, ls_d) in due_by_ord.items():

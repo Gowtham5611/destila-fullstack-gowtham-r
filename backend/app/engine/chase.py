@@ -350,20 +350,20 @@ def compute_chase_list(
 
         po_id = meta["po_id"]
         po_qty_val: float | None = round(po_qty_map[po_id], 2) if po_id and po_id in po_qty_map else None
-        prom_d: date | None = po_prom_map.get(po_id) if po_id else None
-        days_past_prom: int | None = max(0, (data.as_of - prom_d).days) if prom_d else None
+        po_prom_d: date | None = po_prom_map.get(po_id) if po_id else None
+        days_past_prom: int | None = max(0, (data.as_of - po_prom_d).days) if po_prom_d else None
         orders_preview = ", ".join(orders_sorted[:4]) + (f" (+{len(orders_sorted) - 4} more)" if len(orders_sorted) > 4 else "")
         v_disp = meta["vendor_name"] or "Supplier"
         if atype == "Chase Vendor" and po_id:
             msg = (
                 f"Hi {v_disp} team — Urgent check on {po_id} ({meta['rm_code']} · {meta['rm_name']}): "
-                f"PO qty {po_qty_val or 0:.0f}, promised {prom_d}, {days_past_prom or 0}d past promised date. "
+                f"PO qty {po_qty_val or 0:.0f}, promised {po_prom_d}, {days_past_prom or 0}d past promised date. "
                 f"Please share dispatch/AWB today — unlocks +{extra_units:.0f} units for {orders_preview}."
             )
         elif atype == "Approve PO" and po_id:
             msg = (
                 f"Hi {meta['owner']} — Please approve draft {po_id} with {v_disp} ({meta['rm_code']} · {meta['rm_name']}, "
-                f"qty {po_qty_val or 0:.0f}, promised {prom_d}, stuck {meta['days_stuck']}d). "
+                f"qty {po_qty_val or 0:.0f}, promised {po_prom_d}, stuck {meta['days_stuck']}d). "
                 f"Approving unlocks +{extra_units:.0f} units across {orders_preview}."
             )
         elif atype == "Clear IQC" and po_id:

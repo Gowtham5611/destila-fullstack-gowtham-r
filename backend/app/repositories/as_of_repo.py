@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from datetime import date, datetime, time
+from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -59,36 +60,36 @@ class AsOfRepository:
         store = get_memory_store(self.db) if self.use_memory_store else None
         if store is not None:
             (
-                latest_snap_date,
-                sales_orders,
-                sales_order_lines,
-                plan_lines,
-                actuals,
-                purchase_orders,
-                purchase_order_lines,
-                receipts,
-                quality_checks,
-                inventory_rows,
+                s_snap_date,
+                s_sales_orders,
+                s_sales_order_lines,
+                s_plan_lines,
+                s_actuals,
+                s_purchase_orders,
+                s_purchase_order_lines,
+                s_receipts,
+                s_quality_checks,
+                s_inventory_rows,
             ) = store.slice_as_of(as_of, month)
             return SnapshotBundle(
                 as_of=as_of,
-                snapshot_date=latest_snap_date,
-                has_snapshot=latest_snap_date is not None,
+                snapshot_date=s_snap_date,
+                has_snapshot=s_snap_date is not None,
                 customers=store.customers,  # type: ignore[arg-type]
                 vendors=store.vendors,  # type: ignore[arg-type]
                 people=store.people,  # type: ignore[arg-type]
                 products=store.products,  # type: ignore[arg-type]
                 bom_lines=list(store.bom_lines),  # type: ignore[arg-type]
-                sales_orders=sales_orders,  # type: ignore[arg-type]
-                sales_order_lines=sales_order_lines,  # type: ignore[arg-type]
+                sales_orders=s_sales_orders,  # type: ignore[arg-type]
+                sales_order_lines=s_sales_order_lines,  # type: ignore[arg-type]
                 all_plan_lines=list(store.all_plan_lines),  # type: ignore[arg-type]
-                plan_lines=plan_lines,  # type: ignore[arg-type]
-                actuals=actuals,  # type: ignore[arg-type]
-                purchase_orders=purchase_orders,  # type: ignore[arg-type]
-                purchase_order_lines=purchase_order_lines,  # type: ignore[arg-type]
-                receipts=receipts,  # type: ignore[arg-type]
-                quality_checks=quality_checks,  # type: ignore[arg-type]
-                inventory_rows=inventory_rows,  # type: ignore[arg-type]
+                plan_lines=s_plan_lines,  # type: ignore[arg-type]
+                actuals=s_actuals,  # type: ignore[arg-type]
+                purchase_orders=s_purchase_orders,  # type: ignore[arg-type]
+                purchase_order_lines=s_purchase_order_lines,  # type: ignore[arg-type]
+                receipts=s_receipts,  # type: ignore[arg-type]
+                quality_checks=s_quality_checks,  # type: ignore[arg-type]
+                inventory_rows=s_inventory_rows,  # type: ignore[arg-type]
                 data_quality_issues=list(store.data_quality_issues),
             )
 
@@ -253,10 +254,10 @@ class AsOfRepository:
         rows = self.db.scalars(select(ProductionPlanLine.build_date)).all()
         return sorted({d.strftime("%Y-%m") for d in rows})
 
-    def get_all_actuals(self) -> list[ProductionActual]:
+    def get_all_actuals(self) -> list[Any]:
         store = get_memory_store(self.db) if self.use_memory_store else None
         if store is not None:
-            return list(store.actuals)  # type: ignore[return-value]
+            return list(store.actuals)
         return list(self.db.scalars(select(ProductionActual)).all())
 
     def get_data_quality_issues(self) -> list[DataQualityIssue]:

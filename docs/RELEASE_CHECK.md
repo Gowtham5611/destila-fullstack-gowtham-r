@@ -179,3 +179,19 @@ ERROR backend/tests/test_api.py (5), ERROR backend/tests/test_backtest.py (1), E
 ============== 3 failed, 7 passed, 1 warning, 22 errors in 16.08s ==============
 PYTEST_EXIT=1
 ```
+
+## CI Fix Verification (Part 1 — Pre-Push Local & Linux Container Checks)
+1. Fixed all `21` `mypy` errors cleanly across `memory_store.py`, `as_of_repo.py`, `readiness.py`, `chase.py`, `backtest.py`, and `routes.py` (proper loop variable names, `Engine` vs `Connection` `isinstance` narrowing, exact dict typing, zero blanket ignores).
+2. Added compact invented Python-materialized fixture dataset (`backend/tests/fixtures/sample_dataset.py` — zero `.csv` files tracked in git) covering approved/pending BOM, open/partial/draft POs, duplicate PO line, waiting IQC, cancelled SO, missing price, weekly snapshots, boundary dates, zero-delivery vendor, and repeated inbox parts. Marked the `2` real-dataset exact-count tests with `@pytest.mark.requires_data` (`pytest -v -rs` prints explicit skip counts & reasons in CI); pure-math, zero-leakage, reconciliation, and counterfactual equality tests all run in CI (`32 passed, 2 skipped`, `89%` coverage) and all `34` run locally with `data/`.
+
+### Real Observed Output
+```text
+Linux CI Container (python:3.12-slim, CI=true, NO data/):
+  ruff check: All checks passed!
+  mypy --config-file backend/pyproject.toml backend/app: Success: no issues found in 23 source files
+  pytest backend/tests -v -rs --cov=app --cov-report=term-missing:
+    32 passed, 2 skipped (Real Destila data/ directory not mounted in CI) in 21.92s, TOTAL coverage 89%
+
+Local Windows Python 3.14 (WITH real data/):
+  pytest backend/tests -v -rs: 34 passed in 47.31s
+```

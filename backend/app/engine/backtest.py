@@ -243,7 +243,7 @@ def _score_predictions(
         )
 
     # Top order-level misses
-    misses = []
+    misses: list[dict[str, Any]] = []
     for so_id, ls in by_order.items():
         pq = sum(x.planned_qty for x in ls)
         pr = sum(pred_by_line.get(x.plan_line_id, 0.0) for x in ls)

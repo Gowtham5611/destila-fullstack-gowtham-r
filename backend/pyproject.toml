@@ -14,3 +14,8 @@ ignore = [
 python_version = "3.12"
 ignore_missing_imports = true
 check_untyped_defs = true
+
+[tool.pytest.ini_options]
+markers = [
+  "requires_data: requires the full real Destila factory CSV dataset under data/ (skipped in CI when data/ is absent)",
+]

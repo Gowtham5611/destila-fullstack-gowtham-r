@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time
 
 from sqlalchemy import select
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from app.db.models import (
@@ -226,13 +227,19 @@ class ImmutableMemoryStore:
             tmp_inv.setdefault(i.snapshot_date, []).append(
                 MemInvSnapshot(i.snapshot_date, i.rm_code, i.so_id, i.qty_usable)
             )
-        for d, lst in tmp_inv.items():
-            self.inv_by_date[d] = tuple(lst)
+        for d, inv_lst in tmp_inv.items():
+            self.inv_by_date[d] = tuple(inv_lst)
         self.sorted_snapshot_dates = sorted(self.inv_by_date.keys())
 
         self.inbox_items = tuple(db.scalars(select(ValueChainInboxItem)).all())
         self.data_quality_issues = tuple(db.scalars(select(DataQualityIssue)).all())
-        self.db_url = str(db.get_bind().url) if db.get_bind() is not None else ""
+        bind_obj = db.get_bind()
+        if isinstance(bind_obj, Engine):
+            self.db_url = str(bind_obj.url)
+        elif bind_obj is not None:
+            self.db_url = str(bind_obj.engine.url)
+        else:
+            self.db_url = ""
 
     def latest_snapshot_date(self, as_of: date) -> date | None:
         idx = bisect_right(self.sorted_snapshot_dates, as_of) - 1
@@ -301,7 +308,12 @@ _STORES: dict[str, ImmutableMemoryStore] = {}
 def get_memory_store(db: Session) -> ImmutableMemoryStore | None:
     """Return cached ImmutableMemoryStore for persistent DB URLs; skip for ephemeral :memory: tests."""
     bind = db.get_bind()
-    url_str = str(bind.url) if bind is not None else ""
+    if isinstance(bind, Engine):
+        url_str = str(bind.url)
+    elif bind is not None:
+        url_str = str(bind.engine.url)
+    else:
+        url_str = ""
     if not url_str or ":memory:" in url_str:
         return None
     with _STORE_LOCK:

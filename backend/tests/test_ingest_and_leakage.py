@@ -1,9 +1,9 @@
 from datetime import date, datetime
-from pathlib import Path
 
 import pytest
 from app.db.models import (
     Base,
+    DataQualityIssue,
     ProductionActual,
     PurchaseOrder,
     PurchaseOrderLine,
@@ -14,8 +14,7 @@ from app.ingest.loader import ingest_all
 from app.repositories.as_of_repo import AsOfRepository
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-
-DATA_DIR = Path(__file__).resolve().parents[2] / "data"
+from tests.fixtures import get_active_data_dir, get_fixture_data_dir
 
 
 @pytest.fixture(scope="module")
@@ -24,16 +23,39 @@ def db_session():
     Base.metadata.create_all(bind=engine)
     Session = sessionmaker(bind=engine)
     db = Session()
-    ingest_all(db, DATA_DIR, force=True)
+    ingest_all(db, get_active_data_dir(), force=True)
     yield db
     db.close()
 
 
+@pytest.mark.requires_data
 def test_ingest_counts_and_dedup(db_session):
     assert db_session.query(PurchaseOrderLine).count() == 2159
     assert db_session.query(ProductionActual).count() == 325
     assert db_session.query(Receipt).count() == 2196
     assert db_session.query(QualityCheck).count() == 2172
+
+
+def test_ingest_dedup_and_anomalies_fixture():
+    """Always runs in CI + locally against invented fixture CSVs."""
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    Base.metadata.create_all(bind=engine)
+    db = sessionmaker(bind=engine)()
+    try:
+        ingest_all(db, get_fixture_data_dir(), force=True)
+        # 6 raw rows in fixture purchase_order_lines minus 1 exact duplicate PO-F-OPEN-1
+        assert db.query(PurchaseOrderLine).count() == 5
+        # Cancelled SO, missing price, unapproved PO, duplicate PO line, waiting IQC recorded cleanly
+        issue_counts = {i.code: i.affected_count for i in db.query(DataQualityIssue).all()}
+        assert issue_counts["DUP_PO_LINES"] == 1
+        assert issue_counts["MULTI_BATCH_ACTUALS"] == 1
+        assert issue_counts["MISSING_SO_LINE_PRICE"] >= 1
+        assert issue_counts["CANCELLED_SO_IN_PLAN"] == 1
+        assert issue_counts["PENDING_BOM"] == 1
+        assert issue_counts["UNAPPROVED_POS"] == 1
+        assert issue_counts["RECEIPTS_WAITING_IQC"] == 1
+    finally:
+        db.close()
 
 
 def test_strict_as_of_leakage_real_data(db_session):

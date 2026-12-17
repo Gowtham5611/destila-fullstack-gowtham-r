@@ -451,8 +451,8 @@ def evaluate_readiness(
     pol_by_rm_so: dict[tuple[str, str | None], list[dict[str, Any]]] = defaultdict(list)
     for st in pol_open_state:
         pol_by_rm_so[(st["rm_code"], st["so_id"])].append(st)
-    for k in pol_by_rm_so:
-        pol_by_rm_so[k].sort(key=lambda x: (x["promised_date"], x["po_line_id"]))
+    for rm_so_k in pol_by_rm_so:
+        pol_by_rm_so[rm_so_k].sort(key=lambda x: (x["promised_date"], x["po_line_id"]))
 
     # 4. Sort future plan lines deterministically by allocation policy
     def _so_due(so_id: str) -> date:
@@ -633,17 +633,23 @@ def evaluate_readiness(
             rm_name = rm_info[0] if rm_info else b.rm_code
             rm_uom = rm_info[3] if rm_info else "pcs"
 
+            used_res: float | None
+            used_free_today: float | None
+            usable_now: float | None
             if has_stock:
                 res_avail = reserved_pool.get((b.rm_code, pl.so_id), 0.0)
-                used_res = min(req, res_avail)
-                reserved_pool[(b.rm_code, pl.so_id)] = res_avail - used_res
+                used_res_val = min(req, res_avail)
+                reserved_pool[(b.rm_code, pl.so_id)] = res_avail - used_res_val
+                used_res = used_res_val
 
-                rem_req = req - used_res
+                rem_req = req - used_res_val
                 today_free_avail = today_free_pool.get(b.rm_code, 0.0)
-                used_free_today = min(rem_req, today_free_avail)
-                today_free_pool[b.rm_code] = today_free_avail - used_free_today
+                used_free_val = min(rem_req, today_free_avail)
+                today_free_pool[b.rm_code] = today_free_avail - used_free_val
+                used_free_today = used_free_val
 
-                usable_now: float | None = used_res + used_free_today
+                usable_today_val = used_res_val + used_free_val
+                usable_now = usable_today_val
 
                 if b.rm_code in kanban_rms:
                     wk = pl.build_date.isocalendar()[1]
@@ -653,14 +659,14 @@ def evaluate_readiness(
                     fut_free_avail = free_pool.get(b.rm_code, 0.0)
                     used_free_fut = min(rem_req, fut_free_avail)
                     free_pool[b.rm_code] = fut_free_avail - used_free_fut
-                    future_stock_avail = used_res + used_free_fut
+                    future_stock_avail = used_res_val + used_free_fut
                     shortfall = max(0.0, req - future_stock_avail)
                 else:
-                    future_stock_avail = usable_now
-                    shortfall = max(0.0, req - usable_now)
+                    future_stock_avail = usable_today_val
+                    shortfall = max(0.0, req - usable_today_val)
             else:
-                used_res = None  # type: ignore[assignment]
-                used_free_today = None  # type: ignore[assignment]
+                used_res = None
+                used_free_today = None
                 usable_now = None
                 future_stock_avail = 0.0
                 shortfall = req
@@ -913,9 +919,9 @@ def evaluate_readiness(
         horizon_grid = np.arange(0, 91, dtype=np.int32)[:, None]
 
         # Past lines are fixed actuals across all trials
-        for idx, l in enumerate(ordered_lines):
-            if l.is_past:
-                trial_matrix[idx, :] = l.expected_units
+        for idx, le in enumerate(ordered_lines):
+            if le.is_past:
+                trial_matrix[idx, :] = le.expected_units
 
         # Sample ONE arrival day-offset array per PO (truck correlation across all lines on same PO)
         po_arrival_offsets: dict[str, np.ndarray] = {}
@@ -1018,8 +1024,8 @@ def evaluate_readiness(
 
     # Group by day
     days_map: dict[date, list[int]] = defaultdict(list)
-    for idx, l in enumerate(ordered_lines):
-        days_map[l.build_date].append(idx)
+    for idx, le in enumerate(ordered_lines):
+        days_map[le.build_date].append(idx)
     day_groups = []
     for d in sorted(days_map):
         idxs = days_map[d]
@@ -1038,8 +1044,8 @@ def evaluate_readiness(
 
     # Group by order
     orders_map: dict[str, list[int]] = defaultdict(list)
-    for idx, l in enumerate(ordered_lines):
-        orders_map[l.so_id].append(idx)
+    for idx, le in enumerate(ordered_lines):
+        orders_map[le.so_id].append(idx)
     order_groups = []
     safe_to_promise_by_order: dict[str, tuple[date | None, str]] = {}
     for so_id in sorted(orders_map):
@@ -1094,8 +1100,8 @@ def evaluate_readiness(
 
     # Group by product
     prod_map: dict[str, list[int]] = defaultdict(list)
-    for idx, l in enumerate(ordered_lines):
-        prod_map[l.fg_code].append(idx)
+    for idx, le in enumerate(ordered_lines):
+        prod_map[le.fg_code].append(idx)
     product_groups = []
     for fg_code in sorted(prod_map):
         idxs = prod_map[fg_code]

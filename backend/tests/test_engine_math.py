@@ -1,5 +1,4 @@
 from datetime import date, datetime
-from pathlib import Path
 
 import pytest
 from app.db.models import Base
@@ -21,8 +20,7 @@ from app.ingest.loader import ingest_all
 from app.repositories.as_of_repo import AsOfRepository
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-
-DATA_DIR = Path(__file__).resolve().parents[2] / "data"
+from tests.fixtures import get_active_data_dir
 
 
 def _make_base_data(**kwargs) -> EngineData:
@@ -193,7 +191,7 @@ def test_real_december_reconciliation_monotonicity_and_chase():
     Session = sessionmaker(bind=engine)
     db = Session()
     try:
-        ingest_all(db, DATA_DIR, force=True)
+        ingest_all(db, get_active_data_dir(), force=True)
         repo = AsOfRepository(db)
         bundle = repo.get_snapshot_bundle(as_of=date(2026, 12, 15), month="2026-12")
         data = bundle_to_engine_data(bundle, "2026-12")
@@ -218,9 +216,11 @@ def test_real_december_reconciliation_monotonicity_and_chase():
         assert sim_same.totals.high_units == base.totals.high_units
 
         # 3. Monotonicity: more free stock never lowers score
+        rm_keys = [code for code, p in data.products.items() if p[1] == "RM"]
+        extra_stock = {rm: 500.0 for rm in rm_keys[:2]}
         sim_more = evaluate_readiness(
             data,
-            overrides=SimulationOverrides(add_free_stock={"RM-IGN-0001": 500.0, "RM-GLS-60B": 500.0}),
+            overrides=SimulationOverrides(add_free_stock=extra_stock),
             run_monte_carlo=False,
         )
         assert sim_more.totals.expected_units >= base.totals.expected_units
@@ -242,7 +242,7 @@ def test_monte_carlo_fixed_seed_two_calls_equal():
     Session = sessionmaker(bind=engine)
     db = Session()
     try:
-        ingest_all(db, DATA_DIR, force=True)
+        ingest_all(db, get_active_data_dir(), force=True)
         repo = AsOfRepository(db)
         bundle = repo.get_snapshot_bundle(as_of=date(2026, 12, 15), month="2026-12")
         data = bundle_to_engine_data(bundle, "2026-12")
