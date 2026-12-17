@@ -1,47 +1,133 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Moon, Search, SlidersHorizontal, Sun, Monitor, X } from "lucide-react";
 import { api } from "./api/client";
-import { BacktestView } from "./components/BacktestView";
-import { ChaseListView } from "./components/ChaseListView";
-import { DrilldownView, type DrillNode } from "./components/DrilldownView";
-import { InboxView } from "./components/InboxView";
 import { OverviewView } from "./components/OverviewView";
-import { SimulatorView } from "./components/SimulatorView";
-import { TrustAndSuppliersView } from "./components/TrustAndSuppliersView";
+import { type DrillNode } from "./components/DrilldownView";
+import {
+  ErrorBoundary,
+  ErrorRetryCard,
+  SkeletonCards,
+  SkeletonTable,
+} from "./components/QueryState";
+import { useTheme, type ThemePref } from "./hooks/useTheme";
+import { useUrlState, type TabKey } from "./hooks/useUrlState";
 import type { ChaseAction, DashboardResponse } from "./types/api";
 
-type TabKey = "overview" | "drilldown" | "chase" | "simulate" | "inbox" | "backtest" | "trust";
+const DrilldownView = lazy(() =>
+  import("./components/DrilldownView").then((m) => ({ default: m.DrilldownView }))
+);
+const ChaseListView = lazy(() =>
+  import("./components/ChaseListView").then((m) => ({ default: m.ChaseListView }))
+);
+const SimulatorView = lazy(() =>
+  import("./components/SimulatorView").then((m) => ({ default: m.SimulatorView }))
+);
+const InboxView = lazy(() =>
+  import("./components/InboxView").then((m) => ({ default: m.InboxView }))
+);
+const BacktestView = lazy(() =>
+  import("./components/BacktestView").then((m) => ({ default: m.BacktestView }))
+);
+const TrustAndSuppliersView = lazy(() =>
+  import("./components/TrustAndSuppliersView").then((m) => ({
+    default: m.TrustAndSuppliersView,
+  }))
+);
 
 export function App() {
-  const [asOf, setAsOf] = useState("2026-12-15");
-  const [month, setMonth] = useState("2026-12");
-  const [tab, setTab] = useState<TabKey>("overview");
+  const { asOf, month, tab, setAsOf, setMonth, setAsOfAndMonth, setTab } = useUrlState();
+  const { pref, setPref } = useTheme();
+  const queryClient = useQueryClient();
+
   const [drillNode, setDrillNode] = useState<DrillNode>({ level: "month" });
   const [simPreset, setSimPreset] = useState<ChaseAction | null>(null);
   const [trustSub, setTrustSub] = useState<"trust" | "suppliers">("trust");
+  const [globalQuery, setGlobalQuery] = useState("");
+  const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
 
-  const [dashboard, setDashboard] = useState<DashboardResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
+  // Reset stale drill-down day/node whenever month or as_of changes
   useEffect(() => {
-    setLoading(true);
-    setError(null);
-    api
-      .getDashboard(asOf, month)
-      .then((res) => setDashboard(res))
-      .catch((e) => setError(e.message || "Failed to load readiness dashboard"))
-      .finally(() => setLoading(false));
+    setDrillNode((prev) => {
+      if (prev.level === "day" && !prev.day.startsWith(`${month}-`)) {
+        return { level: "month" };
+      }
+      return prev;
+    });
   }, [asOf, month]);
+
+  const dashQuery = useQuery<DashboardResponse>({
+    queryKey: ["dashboard", asOf, month],
+    queryFn: () => api.getDashboard(asOf, month),
+  });
+
+  const prefetchTab = (t: TabKey) => {
+    if (t === "chase") {
+      void queryClient.prefetchQuery({
+        queryKey: ["actions", asOf, month],
+        queryFn: () => api.getActions(asOf, month),
+      });
+    } else if (t === "backtest") {
+      void queryClient.prefetchQuery({
+        queryKey: ["backtest", asOf],
+        queryFn: () => api.getBacktest(asOf),
+      });
+    } else if (t === "trust") {
+      void queryClient.prefetchQuery({
+        queryKey: ["data-quality", asOf, month],
+        queryFn: () => api.getDataQuality(asOf, month),
+      });
+      void queryClient.prefetchQuery({
+        queryKey: ["suppliers", asOf, month],
+        queryFn: () => api.getSuppliers(asOf, month),
+      });
+    } else if (t === "inbox") {
+      void queryClient.prefetchQuery({
+        queryKey: ["inbox", asOf, {}],
+        queryFn: () => api.getInbox(asOf, {}),
+      });
+    }
+  };
+
+  const handleGlobalSearch = (e: React.FormEvent) => {
+    e.preventDefault();
+    const raw = globalQuery.trim().toUpperCase();
+    if (!raw) return;
+    if (raw.startsWith("SO-")) {
+      setDrillNode({ level: "order", soId: raw });
+      setTab("drilldown");
+    } else if (raw.startsWith("PO-")) {
+      setDrillNode({ level: "po", poId: raw });
+      setTab("drilldown");
+    } else if (raw.startsWith("RM-")) {
+      setDrillNode({ level: "material", rmCode: raw });
+      setTab("drilldown");
+    } else if (raw.startsWith("CH-") || raw.startsWith("HB-") || raw.startsWith("IC-")) {
+      setDrillNode({ level: "product", fgCode: raw });
+      setTab("drilldown");
+    } else {
+      // Fall back to Value Chain Inbox search (covers vendor names, customers, partial terms)
+      setTab("inbox");
+    }
+    setMobileFilterOpen(false);
+  };
 
   const handleSendToSim = (action: ChaseAction) => {
     setSimPreset(action);
     setTab("simulate");
   };
 
+  const cycleTheme = () => {
+    const order: ThemePref[] = ["light", "dark", "system"];
+    const next = order[(order.indexOf(pref) + 1) % order.length];
+    setPref(next);
+  };
+
   const navItems: Array<{ key: TabKey; label: string; badge?: string }> = [
     { key: "overview", label: "Overview" },
     { key: "drilldown", label: "Drill-Down" },
-    { key: "chase", label: "Chase List" },
+    { key: "chase", label: "What to Chase" },
     { key: "simulate", label: "What-If" },
     { key: "inbox", label: "Value Chain Inbox", badge: "Bonus" },
     { key: "backtest", label: "Back-Test" },
@@ -49,38 +135,61 @@ export function App() {
   ];
 
   return (
-    <div className="min-h-screen bg-[#F7F7F5] text-[#1A1A1A]">
-      {/* Sticky Top Header with Global as_of & Month Pickers */}
-      <header className="sticky top-0 z-30 border-b border-black/10 bg-[#F7F7F5]/95 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <div className="flex items-center gap-3">
-            <span className="text-lg font-bold tracking-tight">
-              Destila <span className="text-[#C45C26]">·</span> Factory Readiness
-            </span>
-            <span className="hidden rounded-full bg-white px-2.5 py-0.5 text-xs font-medium text-neutral-600 border border-black/10 sm:inline-block">
-              Decision Layer
+    <div className="min-h-screen pb-20 md:pb-8">
+      {/* Sticky Top Header */}
+      <header
+        className="sticky top-0 z-30 border-b backdrop-blur"
+        style={{ backgroundColor: "var(--bg-canvas)", borderColor: "var(--border-hair)" }}
+      >
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-2.5">
+          <div className="flex items-center gap-2.5">
+            <span className="text-base sm:text-lg font-bold tracking-tight whitespace-nowrap">
+              Destila <span style={{ color: "var(--accent)" }}>·</span> Factory Readiness
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 text-sm">
+          {/* Desktop Controls */}
+          <div className="hidden md:flex flex-wrap items-center gap-2.5 text-sm">
+            <form onSubmit={handleGlobalSearch} className="relative">
+              <Search
+                className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2"
+                style={{ color: "var(--text-muted)" }}
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={globalQuery}
+                onChange={(e) => setGlobalQuery(e.target.value)}
+                placeholder="Jump: SO-151, PO-4785, RM-..."
+                aria-label="Global jump search"
+                className="focus-ring surface-card min-h-[38px] w-52 rounded-lg pl-8 pr-2.5 py-1 text-xs font-mono"
+              />
+            </form>
+
             <label className="flex items-center gap-1.5">
-              <span className="text-xs font-semibold uppercase text-neutral-500">As of</span>
+              <span className="text-xs font-semibold uppercase" style={{ color: "var(--text-muted)" }}>
+                As of
+              </span>
               <input
                 type="date"
+                aria-label="As of date"
                 value={asOf}
                 onChange={(e) => setAsOf(e.target.value)}
-                className="rounded-lg border border-black/15 bg-white px-2.5 py-1 text-sm font-mono"
+                className="focus-ring surface-card min-h-[38px] rounded-lg px-2 py-1 text-xs font-mono"
               />
             </label>
 
             <label className="flex items-center gap-1.5">
-              <span className="text-xs font-semibold uppercase text-neutral-500">Plan</span>
+              <span className="text-xs font-semibold uppercase" style={{ color: "var(--text-muted)" }}>
+                Plan
+              </span>
               <select
+                aria-label="Plan month"
                 value={month}
                 onChange={(e) => setMonth(e.target.value)}
-                className="rounded-lg border border-black/15 bg-white px-2.5 py-1 text-sm font-mono"
+                className="focus-ring surface-card min-h-[38px] rounded-lg px-2 py-1 text-xs font-mono"
               >
-                {(dashboard?.available_months || ["2026-10", "2026-11", "2026-12", "2027-01"]).map((m) => (
+                {(dashQuery.data?.available_months || ["2026-10", "2026-11", "2026-12", "2027-01"]).map((m) => (
                   <option key={m} value={m}>
                     {m} {m === "2027-01" ? "(Draft)" : ""}
                   </option>
@@ -88,150 +197,371 @@ export function App() {
               </select>
             </label>
 
-            <div className="hidden items-center gap-1 xl:flex">
+            <div className="hidden xl:flex items-center gap-1">
               <button
-                onClick={() => {
-                  setAsOf("2026-11-01");
-                  setMonth("2026-11");
-                }}
-                className="rounded-md bg-white border border-black/10 px-2 py-1 text-xs font-medium hover:bg-neutral-100"
+                type="button"
+                onClick={() => setAsOfAndMonth("2026-11-01", "2026-11")}
+                className="focus-ring surface-card min-h-[36px] rounded-lg px-2.5 py-1 text-xs font-medium"
               >
                 Nov 1
               </button>
               <button
+                type="button"
+                onClick={() => setAsOfAndMonth("2026-12-01", "2026-12")}
+                className="focus-ring surface-card min-h-[36px] rounded-lg px-2.5 py-1 text-xs font-medium"
+              >
+                Dec 1
+              </button>
+              <button
+                type="button"
+                onClick={() => setAsOfAndMonth("2026-12-15", "2026-12")}
+                className="focus-ring surface-card min-h-[36px] rounded-lg px-2.5 py-1 text-xs font-medium"
+              >
+                Today (Dec 15)
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={cycleTheme}
+              aria-label={`Switch color theme (current: ${pref})`}
+              title={`Theme: ${pref}`}
+              className="focus-ring surface-card min-h-[38px] inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold capitalize"
+            >
+              {pref === "dark" ? <Moon className="h-3.5 w-3.5" /> : pref === "light" ? <Sun className="h-3.5 w-3.5" /> : <Monitor className="h-3.5 w-3.5" />}
+              <span>{pref}</span>
+            </button>
+          </div>
+
+          {/* Mobile Compact Header Actions */}
+          <div className="flex md:hidden items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setMobileFilterOpen(true)}
+              aria-label="Open date and plan filters"
+              className="focus-ring surface-card min-h-[44px] inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold"
+            >
+              <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+              <span className="font-mono">{asOf.slice(5)} · {month}</span>
+            </button>
+            <button
+              type="button"
+              onClick={cycleTheme}
+              aria-label={`Switch color theme (current: ${pref})`}
+              className="focus-ring surface-card min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl"
+            >
+              {pref === "dark" ? <Moon className="h-4 w-4" /> : pref === "light" ? <Sun className="h-4 w-4" /> : <Monitor className="h-4 w-4" />}
+            </button>
+          </div>
+        </div>
+
+        {/* Desktop Tab Bar */}
+        <nav aria-label="Main sections" className="mx-auto hidden md:flex max-w-7xl gap-1 overflow-x-auto px-4 pb-2">
+          {navItems.map((n) => (
+            <button
+              key={n.key}
+              type="button"
+              onMouseEnter={() => prefetchTab(n.key)}
+              onClick={() => setTab(n.key)}
+              className="focus-ring flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 py-2 text-sm font-semibold transition min-h-[40px]"
+              style={
+                tab === n.key
+                  ? { backgroundColor: "var(--bg-hero)", color: "var(--text-hero)" }
+                  : { color: "var(--text-ink)" }
+              }
+            >
+              {n.label}
+              {n.badge && (
+                <span
+                  className="rounded-full px-1.5 py-0.5 text-[10px] font-bold text-white"
+                  style={{ backgroundColor: "var(--accent)" }}
+                >
+                  {n.badge}
+                </span>
+              )}
+            </button>
+          ))}
+        </nav>
+      </header>
+
+      {/* Mobile Filter Sheet */}
+      {mobileFilterOpen && (
+        <div className="fixed inset-0 z-50 flex items-end bg-black/50 md:hidden" onClick={() => setMobileFilterOpen(false)}>
+          <div
+            className="surface-card w-full rounded-t-2xl p-5 space-y-4 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-semibold">Date, Plan &amp; Search</h2>
+              <button
+                type="button"
+                onClick={() => setMobileFilterOpen(false)}
+                aria-label="Close filters"
+                className="focus-ring min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <form onSubmit={handleGlobalSearch} className="flex gap-2">
+              <input
+                type="search"
+                value={globalQuery}
+                onChange={(e) => setGlobalQuery(e.target.value)}
+                placeholder="Jump: SO-151, PO-4785, RM-..."
+                className="focus-ring surface-subtle flex-1 min-h-[44px] rounded-xl px-3 text-sm font-mono"
+              />
+              <button
+                type="submit"
+                className="focus-ring min-h-[44px] rounded-xl px-4 text-sm font-semibold text-white"
+                style={{ backgroundColor: "var(--accent)" }}
+              >
+                Go
+              </button>
+            </form>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="text-xs font-semibold">
+                As of date
+                <input
+                  type="date"
+                  value={asOf}
+                  onChange={(e) => setAsOf(e.target.value)}
+                  className="focus-ring surface-subtle mt-1 w-full min-h-[44px] rounded-xl px-2.5 text-sm font-mono"
+                />
+              </label>
+              <label className="text-xs font-semibold">
+                Plan month
+                <select
+                  value={month}
+                  onChange={(e) => setMonth(e.target.value)}
+                  className="focus-ring surface-subtle mt-1 w-full min-h-[44px] rounded-xl px-2.5 text-sm font-mono"
+                >
+                  {(dashQuery.data?.available_months || ["2026-10", "2026-11", "2026-12", "2027-01"]).map((m) => (
+                    <option key={m} value={m}>{m}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
                 onClick={() => {
-                  setAsOf("2026-12-15");
-                  setMonth("2026-12");
+                  setAsOfAndMonth("2026-11-01", "2026-11");
+                  setMobileFilterOpen(false);
                 }}
-                className="rounded-md bg-white border border-black/10 px-2 py-1 text-xs font-medium hover:bg-neutral-100"
+                className="surface-subtle min-h-[44px] rounded-xl text-xs font-semibold"
+              >
+                Nov 1
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAsOfAndMonth("2026-12-01", "2026-12");
+                  setMobileFilterOpen(false);
+                }}
+                className="surface-subtle min-h-[44px] rounded-xl text-xs font-semibold"
+              >
+                Dec 1
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAsOfAndMonth("2026-12-15", "2026-12");
+                  setMobileFilterOpen(false);
+                }}
+                className="min-h-[44px] rounded-xl text-xs font-semibold text-white"
+                style={{ backgroundColor: "var(--accent)" }}
               >
                 Today (Dec 15)
               </button>
             </div>
           </div>
         </div>
-
-        {/* Navigation Tabs */}
-        <div className="mx-auto flex max-w-7xl gap-1 overflow-x-auto px-4 pb-2">
-          {navItems.map((n) => (
-            <button
-              key={n.key}
-              onClick={() => setTab(n.key)}
-              className={`flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 py-1.5 text-sm font-semibold transition ${
-                tab === n.key
-                  ? "bg-[#1A1A1A] text-white"
-                  : "text-neutral-700 hover:bg-black/5"
-              }`}
-            >
-              {n.label}
-              {n.badge && (
-                <span className="rounded-full bg-[#C45C26] px-1.5 py-0.5 text-[10px] font-bold text-white">
-                  {n.badge}
-                </span>
-              )}
-            </button>
-          ))}
-        </div>
-      </header>
+      )}
 
       {/* Main Content */}
-      <main className="mx-auto max-w-7xl px-4 py-6">
-        {loading && !dashboard && (
-          <div className="rounded-2xl border border-black/10 bg-white p-12 text-center text-base text-neutral-600">
-            Computing readiness score, Monte Carlo bands, and chase actions as of {asOf}...
-          </div>
-        )}
+      <main className="mx-auto max-w-7xl px-4 py-5">
+        <ErrorBoundary>
+          {dashQuery.isLoading && !dashQuery.data && (
+            <div className="space-y-4">
+              <SkeletonCards count={3} />
+              <SkeletonTable rows={6} />
+            </div>
+          )}
 
-        {error && (
-          <div className="rounded-2xl border border-red-300 bg-red-50 p-6 text-red-900">
-            <strong>Error loading readiness engine:</strong> {error}
-          </div>
-        )}
+          {dashQuery.isError && (
+            <ErrorRetryCard
+              title="Could not load factory readiness dashboard"
+              error={dashQuery.error}
+              onRetry={() => void dashQuery.refetch()}
+            />
+          )}
 
-        {dashboard && (
-          <>
-            {tab === "overview" && (
-              <OverviewView
-                data={dashboard}
-                onDrillDay={(day) => {
-                  setDrillNode({ level: "day", day });
-                  setTab("drilldown");
-                }}
-                onDrillOrder={(soId) => {
-                  setDrillNode({ level: "order", soId });
-                  setTab("drilldown");
-                }}
-                onDrillProduct={(fgCode) => {
-                  setDrillNode({ level: "product", fgCode });
-                  setTab("drilldown");
-                }}
-                onGoChase={() => setTab("chase")}
-                onSendActionToSim={handleSendToSim}
-                onGoDataTrust={() => {
-                  setTrustSub("trust");
-                  setTab("trust");
-                }}
-              />
-            )}
+          {dashQuery.data && (
+            <Suspense
+              fallback={
+                <div className="space-y-4">
+                  <SkeletonCards count={3} />
+                  <SkeletonTable rows={6} />
+                </div>
+              }
+            >
+              {tab === "overview" && (
+                <OverviewView
+                  data={dashQuery.data}
+                  onDrillDay={(day) => {
+                    setDrillNode({ level: "day", day });
+                    setTab("drilldown");
+                  }}
+                  onDrillOrder={(soId) => {
+                    setDrillNode({ level: "order", soId });
+                    setTab("drilldown");
+                  }}
+                  onDrillProduct={(fgCode) => {
+                    setDrillNode({ level: "product", fgCode });
+                    setTab("drilldown");
+                  }}
+                  onGoChase={() => setTab("chase")}
+                  onSendActionToSim={handleSendToSim}
+                  onGoDataTrust={() => {
+                    setTrustSub("trust");
+                    setTab("trust");
+                  }}
+                />
+              )}
 
-            {tab === "drilldown" && (
-              <DrilldownView
-                asOf={asOf}
-                month={month}
-                dashboard={dashboard}
-                node={drillNode}
-                onNavigate={(n) => setDrillNode(n)}
-              />
-            )}
+              {tab === "drilldown" && (
+                <DrilldownView
+                  asOf={asOf}
+                  month={month}
+                  dashboard={dashQuery.data}
+                  node={drillNode}
+                  onNavigate={(n) => setDrillNode(n)}
+                />
+              )}
 
-            {tab === "chase" && (
-              <ChaseListView
-                asOf={asOf}
-                month={month}
-                onSendToSim={handleSendToSim}
-                onInspectOrder={(soId) => {
-                  setDrillNode({ level: "order", soId });
-                  setTab("drilldown");
-                }}
-                onInspectPo={(poId) => {
-                  setDrillNode({ level: "po", poId });
-                  setTab("drilldown");
-                }}
-              />
-            )}
+              {tab === "chase" && (
+                <ChaseListView
+                  asOf={asOf}
+                  month={month}
+                  onSendToSim={handleSendToSim}
+                  onInspectOrder={(soId) => {
+                    setDrillNode({ level: "order", soId });
+                    setTab("drilldown");
+                  }}
+                  onInspectPo={(poId) => {
+                    setDrillNode({ level: "po", poId });
+                    setTab("drilldown");
+                  }}
+                />
+              )}
 
-            {tab === "simulate" && (
-              <SimulatorView
-                asOf={asOf}
-                month={month}
-                dashboard={dashboard}
-                presetAction={simPreset}
-                onClearPreset={() => setSimPreset(null)}
-              />
-            )}
+              {tab === "simulate" && (
+                <SimulatorView
+                  asOf={asOf}
+                  month={month}
+                  dashboard={dashQuery.data}
+                  presetAction={simPreset}
+                  onClearPreset={() => setSimPreset(null)}
+                />
+              )}
 
-            {tab === "inbox" && (
-              <InboxView
-                asOf={asOf}
-                onInspectOrder={(soId) => {
-                  setDrillNode({ level: "order", soId });
-                  setTab("drilldown");
-                }}
-                onInspectPo={(poId) => {
-                  setDrillNode({ level: "po", poId });
-                  setTab("drilldown");
-                }}
-              />
-            )}
+              {tab === "inbox" && (
+                <InboxView
+                  asOf={asOf}
+                  onInspectOrder={(soId) => {
+                    setDrillNode({ level: "order", soId });
+                    setTab("drilldown");
+                  }}
+                  onInspectPo={(poId) => {
+                    setDrillNode({ level: "po", poId });
+                    setTab("drilldown");
+                  }}
+                />
+              )}
 
-            {tab === "backtest" && <BacktestView asOf={asOf} />}
+              {tab === "backtest" && <BacktestView asOf={asOf} />}
 
-            {tab === "trust" && (
-              <TrustAndSuppliersView asOf={asOf} month={month} initialSub={trustSub} />
-            )}
-          </>
-        )}
+              {tab === "trust" && (
+                <TrustAndSuppliersView asOf={asOf} month={month} initialSub={trustSub} />
+              )}
+            </Suspense>
+          )}
+        </ErrorBoundary>
       </main>
+
+      {/* Mobile Bottom Tab Bar (Overview, Chase, Inbox, More) */}
+      <nav
+        aria-label="Mobile navigation"
+        className="mobile-bottom-nav fixed bottom-0 left-0 right-0 z-40 grid grid-cols-4 border-t md:hidden"
+        style={{ backgroundColor: "var(--bg-surface)", borderColor: "var(--border-hair)" }}
+      >
+        {(
+          [
+            { key: "overview", label: "Overview" },
+            { key: "chase", label: "Chase" },
+            { key: "inbox", label: "Inbox" },
+          ] as Array<{ key: TabKey; label: string }>
+        ).map((item) => (
+          <button
+            key={item.key}
+            type="button"
+            onClick={() => {
+              setMobileMoreOpen(false);
+              setTab(item.key);
+            }}
+            className="focus-ring min-h-[52px] text-xs font-semibold flex items-center justify-center"
+            style={{ color: tab === item.key ? "var(--accent-text)" : "var(--text-muted)" }}
+          >
+            {item.label}
+          </button>
+        ))}
+        <button
+          type="button"
+          onClick={() => setMobileMoreOpen((m) => !m)}
+          className="focus-ring min-h-[52px] text-xs font-semibold flex items-center justify-center"
+          style={{
+            color: ["drilldown", "simulate", "backtest", "trust"].includes(tab)
+              ? "var(--accent-text)"
+              : "var(--text-muted)",
+          }}
+        >
+          More
+        </button>
+      </nav>
+
+      {/* Mobile "More" Drawer */}
+      {mobileMoreOpen && (
+        <div className="fixed inset-0 z-50 flex items-end bg-black/50 md:hidden" onClick={() => setMobileMoreOpen(false)}>
+          <div
+            className="surface-card w-full rounded-t-2xl p-5 space-y-2 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="text-xs font-bold uppercase mb-2" style={{ color: "var(--text-muted)" }}>
+              More Views
+            </div>
+            {(
+              [
+                { key: "drilldown", label: "Drill-Down (Day / Order / Part / PO)" },
+                { key: "simulate", label: "What-If Simulator" },
+                { key: "backtest", label: "Back-Test & Calibration" },
+                { key: "trust", label: "Data Trust & Suppliers" },
+              ] as Array<{ key: TabKey; label: string }>
+            ).map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => {
+                  setTab(item.key);
+                  setMobileMoreOpen(false);
+                }}
+                className="focus-ring surface-subtle w-full min-h-[48px] rounded-xl px-4 text-left text-sm font-semibold"
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

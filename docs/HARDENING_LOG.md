@@ -6,3 +6,17 @@
 3. Added `ImmutableMemoryStore` + composite DB indexes + `SingleFlightCache` (LRU + disk + per-key lock) pre-warmed at startup, plus `GZipMiddleware`, `ETag`/`Cache-Control`, and list pagination.
 4. Measured AFTER latencies: warm endpoints `10.8–38.1 ms` (budget `<300 ms`), cold dashboard/simulate `484–941 ms` (budget `<2 s`).
 5. Verified with `pytest backend/tests/test_perf_and_counterfactual.py` (`3/3` passed) and full backend suite.
+
+## Priority 1 — Correctness & Consistency
+1. Added URL-synced `(as_of, plan, tab)` single source of truth (`useUrlState.ts`) so shareable deep links and refreshes stay aligned across all views.
+2. Enforced consistent Indian currency formatting (`fmtInr`: `Cr` for `>= 1e7`, `L` below) and unified `statusMeta` with percentage badges (`Ready 100%` never paired with short reasons).
+3. Fixed inbox reconciliation granularity to `(so_id, fg_code, rm_code)` matching the 518 unique `value_chain_inbox.csv` rows (`481 / 518` matched at `as_of=2026-12-15`, export date fixed in UI) and added scope labels + `"How is this calculated?"` popovers.
+4. Verified Nov 1 / Dec 1 / Oct 5 views never leak future dates or show wrong month days in Drill-Down, and confirmed `month = days = orders = products` reconciliation across all 5 `(as_of, month)` pairs.
+5. Passed `pytest backend/tests/test_correctness_p1.py` (`8/8`), full backend suite (`28/28`), and `npm test` (`4/4`).
+
+## Priority 2 — Clarity (10-Second Test)
+1. Replaced internal jargon (`Decision Layer`, `IQC`, `Monte Carlo`, `truck-correlated`, `Honest score`) with plain English (`What to chase first`, `quality check`, `Likely range`, `Score if deferred orders are counted`).
+2. Focused Overview above the fold on headline sentence + 3 KPI cards + Top 3 chase actions with owners, plus daily chart with `Today` marker and Sunday markers.
+3. Added Top-15 + collapsed `< 0.1 pt` minor actions and vendor/part grouping to Chase List, searchable PO/RM dropdowns + 3 presets + debounced auto-run + sticky before/after header to What-If.
+4. Added one-click CSV and Print/PDF exports, global `SO / PO / part / vendor` jump search, and expandable reconciliation summary in Inbox.
+5. Verified production Vite build (`tsc -b && vite build`) and Vitest unit/smoke suite (`4/4` passing).

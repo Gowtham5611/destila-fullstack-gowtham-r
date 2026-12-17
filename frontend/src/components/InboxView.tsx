@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
 import type { InboxItem, InboxResponse } from "../types/api";
-import { fmtInr, fmtUnits } from "../utils/format";
+import { downloadCsv, fmtInr, fmtUnits } from "../utils/format";
+import { EmptyStateCard, ErrorRetryCard, SkeletonTable } from "./QueryState";
 
 interface Props {
   asOf: string;
@@ -10,8 +12,6 @@ interface Props {
 }
 
 export function InboxView({ asOf, onInspectOrder, onInspectPo }: Props) {
-  const [data, setData] = useState<InboxResponse | null>(null);
-  const [loading, setLoading] = useState(true);
   const [preset, setPreset] = useState<"ceo" | "buyer" | "all">("ceo");
   const [buyerOwner, setBuyerOwner] = useState("Kavya Nair");
   const [severity, setSeverity] = useState("");
@@ -22,39 +22,27 @@ export function InboxView({ asOf, onInspectOrder, onInspectPo }: Props) {
   const [search, setSearch] = useState("");
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [selected, setSelected] = useState<InboxItem | null>(null);
+  const [showReconcileDetails, setShowReconcileDetails] = useState(false);
 
-  useEffect(() => {
-    setLoading(true);
-    const params: Record<string, string> = {};
-    if (severity) params.severity = severity;
-    if (stage) params.stage = stage;
-    if (preset === "buyer") {
-      params.owner = buyerOwner;
-    } else if (owner) {
-      params.owner = owner;
-    }
-    if (vendor) params.vendor = vendor;
-    if (customer) params.customer = customer;
-    if (search.trim()) params.q = search.trim();
+  const queryParams = useMemo(() => {
+    const p: Record<string, string> = {};
+    if (severity) p.severity = severity;
+    if (stage) p.stage = stage;
+    if (preset === "buyer") p.owner = buyerOwner;
+    else if (owner) p.owner = owner;
+    if (vendor) p.vendor = vendor;
+    if (customer) p.customer = customer;
+    if (search.trim()) p.q = search.trim();
+    return p;
+  }, [preset, buyerOwner, severity, stage, owner, vendor, customer, search]);
 
-    api
-      .getInbox(asOf, params)
-      .then((res) => {
-        setData(res);
-        // Auto-expand first customer & order for immediate readability
-        const nextExp: Record<string, boolean> = {};
-        if (res.items.length > 0) {
-          const c0 = res.items[0].customer;
-          const s0 = res.items[0].so_id;
-          nextExp[`C:${c0}`] = true;
-          nextExp[`S:${c0}:${s0}`] = true;
-        }
-        setExpanded(nextExp);
-      })
-      .finally(() => setLoading(false));
-  }, [asOf, preset, buyerOwner, severity, stage, owner, vendor, customer, search]);
+  const query = useQuery({
+    queryKey: ["inbox", asOf, queryParams],
+    queryFn: () => api.getInbox(asOf, queryParams),
+  });
 
-  // Group into Customer -> SO -> FG -> RM items
+  const data: InboxResponse | undefined = query.data;
+
   const tree = useMemo(() => {
     if (!data) return [];
     const byCust = new Map<
@@ -144,159 +132,215 @@ export function InboxView({ asOf, onInspectOrder, onInspectPo }: Props) {
 
   const exportCsv = () => {
     if (!data) return;
-    const cols = [
-      "customer",
-      "so_id",
-      "so_due_date",
-      "fg_code",
-      "build_date",
-      "planned_qty",
-      "value_at_risk",
-      "rm_code",
-      "rm_name",
-      "qty_needed",
-      "qty_usable",
-      "stage",
-      "owner",
-      "days_in_stage",
-      "severity",
-      "vendor",
-      "po_id",
-      "root_cause",
-    ];
-    const lines = [cols.join(",")];
-    for (const r of data.items) {
-      lines.push(
-        cols
-          .map((c) => {
-            const v = (r as any)[c];
-            const s = v === null || v === undefined ? "" : String(v);
-            return s.includes(",") ? `"${s.replace(/"/g, '""')}"` : s;
-          })
-          .join(",")
-      );
-    }
-    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `destila_inbox_${asOf}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadCsv(
+      "destila_inbox_export_2026-12-15.csv",
+      ["Customer", "Order", "Due Date", "Product", "Build Date", "Planned Qty", "Value at Risk", "Part", "Part Name", "Needed", "Usable", "Stage", "Owner", "Days in Stage", "Severity", "Vendor", "PO", "Root Cause"],
+      data.items.map((r) => [
+        r.customer,
+        r.so_id,
+        r.so_due_date,
+        r.fg_code,
+        r.build_date,
+        r.planned_qty,
+        r.value_at_risk,
+        r.rm_code,
+        r.rm_name,
+        r.qty_needed,
+        r.qty_usable,
+        r.stage,
+        r.owner,
+        r.days_in_stage,
+        r.severity,
+        r.vendor,
+        r.po_id,
+        r.root_cause,
+      ])
+    );
   };
 
-  if (loading && !data) {
-    return (
-      <div className="rounded-xl border border-black/10 bg-white p-8 text-center text-sm text-neutral-500">
-        Loading Value Chain Inbox (518 problems) and reconciling against score engine...
-      </div>
-    );
-  }
+  const sevStyle = (s: string) =>
+    s === "Critical"
+      ? { color: "var(--danger)", backgroundColor: "var(--danger-bg)", borderColor: "var(--danger-border)" }
+      : s === "Warning"
+      ? { color: "var(--warn)", backgroundColor: "var(--warn-bg)", borderColor: "var(--warn-border)" }
+      : { color: "var(--text-muted)", backgroundColor: "var(--bg-surface-2)", borderColor: "var(--border-hair)" };
+
+  if (query.isLoading && !data) return <SkeletonTable rows={8} />;
+  if (query.isError) return <ErrorRetryCard error={query.error} onRetry={() => void query.refetch()} />;
   if (!data) return null;
 
-  const sevCls = (s: string) =>
-    s === "Critical"
-      ? "bg-red-100 text-red-900 border-red-300"
-      : s === "Warning"
-      ? "bg-amber-100 text-amber-900 border-amber-300"
-      : "bg-slate-100 text-slate-800 border-slate-300";
+  const totalInboxRisk = Object.values(data.value_at_risk_by_customer).reduce((a, b) => a + b, 0);
+
+  const renderDetailPanel = (item: InboxItem) => (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <span className="rounded-full border px-2.5 py-0.5 text-xs font-semibold" style={sevStyle(item.severity)}>
+          {item.severity}
+        </span>
+        <span className="font-mono text-xs" style={{ color: "var(--text-muted)" }}>{item.so_id}</span>
+      </div>
+      <h3 className="text-lg font-semibold">
+        {item.rm_code} · {item.rm_name}
+      </h3>
+      <div className="surface-subtle rounded-xl p-3 text-sm space-y-1">
+        <div><strong>Customer:</strong> {item.customer}</div>
+        <div><strong>Product:</strong> {item.fg_code} ({item.fg_name})</div>
+        <div><strong>Build Date:</strong> {item.build_date} · Due: {item.so_due_date}</div>
+        <div><strong>Needed vs Usable:</strong> {fmtUnits(item.qty_needed)} vs {fmtUnits(item.qty_usable)}</div>
+        <div><strong>Value at Risk:</strong> {item.value_at_risk === null ? "Unknown" : fmtInr(item.value_at_risk)}</div>
+        <div><strong>Stage:</strong> {item.stage} ({item.days_in_stage} days)</div>
+        <div><strong>Owner:</strong> {item.owner}</div>
+        <div><strong>Vendor:</strong> {item.vendor ?? "Not yet assigned"}</div>
+        <div><strong>PO:</strong> {item.po_id ?? "Not yet raised"}</div>
+      </div>
+      <div>
+        <div className="text-xs font-bold uppercase" style={{ color: "var(--text-muted)" }}>Root Cause</div>
+        <p className="mt-0.5 text-sm">{item.root_cause}</p>
+      </div>
+      <div className="rounded-xl border p-3" style={{ backgroundColor: "var(--accent-soft)", borderColor: "var(--accent)", color: "var(--accent-soft-ink)" }}>
+        <div className="text-xs font-bold uppercase">Recommended Action</div>
+        <p className="mt-1 text-sm font-medium">{item.recommended_action}</p>
+      </div>
+      <div className="flex flex-wrap gap-2 pt-1">
+        <button
+          type="button"
+          onClick={() => onInspectOrder(item.so_id)}
+          className="focus-ring flex-1 min-h-[44px] rounded-xl px-3 py-2 text-xs font-semibold text-white"
+          style={{ backgroundColor: "var(--bg-hero)" }}
+        >
+          Open Order
+        </button>
+        {item.po_id && (
+          <button
+            type="button"
+            onClick={() => onInspectPo(item.po_id!)}
+            className="focus-ring flex-1 min-h-[44px] rounded-xl px-3 py-2 text-xs font-semibold text-white"
+            style={{ backgroundColor: "var(--accent)" }}
+          >
+            Open {item.po_id}
+          </button>
+        )}
+      </div>
+    </div>
+  );
 
   return (
     <div className="space-y-5">
-      {/* Presets + Header */}
-      <div className="rounded-2xl border border-black/10 bg-white p-5 shadow-sm">
+      {/* Header & Presets */}
+      <div className="surface-card rounded-2xl p-5 shadow-sm space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <span className="text-xs font-bold uppercase tracking-wider text-[#C45C26]">
-              Value Chain Inbox · {data.total_filtered} of {data.total_unfiltered} problems
-            </span>
-            <h2 className="text-xl font-semibold">
-              Customer › Sales Order › Product › Raw Material › Stage
-            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-bold uppercase tracking-wider" style={{ color: "var(--accent-text)" }}>
+                All open problems in the inbox · {data.total_filtered} of {data.total_unfiltered} rows
+              </span>
+              <span className="surface-subtle rounded-full border px-2.5 py-0.5 text-xs font-semibold" style={{ borderColor: "var(--border-hair)" }}>
+                Export date: 15 Dec 2026
+              </span>
+            </div>
+            <h1 className="mt-1 text-xl font-semibold">
+              Customer › Sales Order › Product › Part › Stage ({fmtInr(totalInboxRisk)} total inbox exposure)
+            </h1>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 no-print">
             <button
+              type="button"
               onClick={() => {
                 setPreset("ceo");
                 setOwner("");
               }}
-              className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
-                preset === "ceo" ? "bg-[#1A1A1A] text-white" : "bg-[#F0F0F0] text-neutral-700"
-              }`}
+              className="focus-ring min-h-[44px] rounded-xl px-3.5 py-2 text-xs font-semibold"
+              style={
+                preset === "ceo"
+                  ? { backgroundColor: "var(--bg-hero)", color: "var(--text-hero)" }
+                  : { backgroundColor: "var(--bg-surface-2)", color: "var(--text-ink)" }
+              }
             >
-              CEO View (Value at Risk)
+              CEO View
             </button>
             <button
+              type="button"
               onClick={() => setPreset("buyer")}
-              className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
-                preset === "buyer" ? "bg-[#C45C26] text-white" : "bg-[#F0F0F0] text-neutral-700"
-              }`}
+              className="focus-ring min-h-[44px] rounded-xl px-3.5 py-2 text-xs font-semibold"
+              style={
+                preset === "buyer"
+                  ? { backgroundColor: "var(--accent)", color: "#FFFFFF" }
+                  : { backgroundColor: "var(--bg-surface-2)", color: "var(--text-ink)" }
+              }
             >
-              My Work (Buyer Queue)
+              My Work (Buyer)
             </button>
             <button
+              type="button"
               onClick={() => {
                 setPreset("all");
                 setOwner("");
               }}
-              className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
-                preset === "all" ? "bg-[#1A1A1A] text-white" : "bg-[#F0F0F0] text-neutral-700"
-              }`}
+              className="focus-ring min-h-[44px] rounded-xl px-3.5 py-2 text-xs font-semibold"
+              style={
+                preset === "all"
+                  ? { backgroundColor: "var(--bg-hero)", color: "var(--text-hero)" }
+                  : { backgroundColor: "var(--bg-surface-2)", color: "var(--text-ink)" }
+              }
             >
               All Filters
             </button>
             <button
+              type="button"
               onClick={exportCsv}
-              className="rounded-lg border border-black/15 bg-white px-3 py-2 text-xs font-semibold hover:bg-neutral-100"
+              className="focus-ring min-h-[44px] rounded-xl border px-3 py-2 text-xs font-semibold"
+              style={{ borderColor: "var(--border-hair)" }}
             >
               Export CSV
             </button>
           </div>
         </div>
 
-        {/* CEO Summary Strip or Buyer Selector */}
+        {/* CEO Summary Strip */}
         {preset === "ceo" && (
-          <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
-            <div className="rounded-xl bg-[#F7F7F5] p-3.5">
-              <div className="text-xs font-bold uppercase text-neutral-500 mb-2">
-                Value at Risk by Customer
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div className="surface-subtle rounded-xl p-3.5">
+              <div className="text-xs font-bold uppercase mb-2" style={{ color: "var(--text-muted)" }}>
+                Inbox Value at Risk by Customer (sum across all open parts)
               </div>
-              <div className="space-y-1.5 text-sm">
+              <div className="space-y-1 text-sm">
                 {Object.entries(data.value_at_risk_by_customer)
                   .sort((a, b) => b[1] - a[1])
                   .map(([cust, val]) => (
                     <button
                       key={cust}
+                      type="button"
                       onClick={() => setCustomer(customer === cust ? "" : cust)}
-                      className={`flex w-full justify-between rounded px-2 py-1 hover:bg-white ${
-                        customer === cust ? "bg-white ring-1 ring-[#C45C26]" : ""
-                      }`}
+                      className="focus-ring flex w-full min-h-[36px] items-center justify-between rounded px-2 py-1"
+                      style={customer === cust ? { outline: "1px solid var(--accent)" } : undefined}
                     >
                       <span className="font-medium">{cust}</span>
-                      <span className="font-semibold tabular-nums text-[#C45C26]">{fmtInr(val)}</span>
+                      <span className="font-semibold tabular-nums" style={{ color: "var(--accent-text)" }}>
+                        {fmtInr(val)}
+                      </span>
                     </button>
                   ))}
               </div>
             </div>
 
-            <div className="rounded-xl bg-[#F7F7F5] p-3.5">
-              <div className="text-xs font-bold uppercase text-neutral-500 mb-2">
-                Problem Count & Value at Risk by Owner
+            <div className="surface-subtle rounded-xl p-3.5">
+              <div className="text-xs font-bold uppercase mb-2" style={{ color: "var(--text-muted)" }}>
+                Problem Count &amp; Value at Risk by Owner
               </div>
-              <div className="space-y-1.5 text-sm">
+              <div className="space-y-1 text-sm">
                 {Object.entries(data.counts_by_owner)
                   .sort((a, b) => b[1] - a[1])
                   .map(([ow, cnt]) => (
                     <button
                       key={ow}
+                      type="button"
                       onClick={() => setOwner(owner === ow ? "" : ow)}
-                      className={`flex w-full justify-between rounded px-2 py-1 hover:bg-white ${
-                        owner === ow ? "bg-white ring-1 ring-[#C45C26]" : ""
-                      }`}
+                      className="focus-ring flex w-full min-h-[36px] items-center justify-between rounded px-2 py-1"
+                      style={owner === ow ? { outline: "1px solid var(--accent)" } : undefined}
                     >
                       <span className="font-medium">
-                        {ow} <span className="text-xs text-neutral-500">({cnt})</span>
+                        {ow} <span className="text-xs" style={{ color: "var(--text-muted)" }}>({cnt})</span>
                       </span>
                       <span className="font-semibold tabular-nums">
                         {fmtInr(data.value_at_risk_by_owner[ow] ?? 0)}
@@ -309,13 +353,17 @@ export function InboxView({ asOf, onInspectOrder, onInspectPo }: Props) {
         )}
 
         {preset === "buyer" && (
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#C45C26]/30 bg-[#F2DBCC]/40 p-3.5">
+          <div
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3.5"
+            style={{ backgroundColor: "var(--accent-soft)", borderColor: "var(--accent)", color: "var(--accent-soft-ink)" }}
+          >
             <div className="flex items-center gap-3">
-              <span className="text-sm font-semibold text-[#5a2a10]">Acting as Owner / Buyer:</span>
+              <span className="text-sm font-semibold">Owner / Buyer:</span>
               <select
+                aria-label="Select Buyer Owner"
                 value={buyerOwner}
                 onChange={(e) => setBuyerOwner(e.target.value)}
-                className="rounded-lg border border-black/15 bg-white px-3 py-1.5 text-sm font-semibold"
+                className="focus-ring surface-card min-h-[40px] rounded-lg px-3 py-1.5 text-sm font-semibold"
               >
                 {data.facets.owners.map((o) => (
                   <option key={o} value={o}>
@@ -324,30 +372,38 @@ export function InboxView({ asOf, onInspectOrder, onInspectPo }: Props) {
                 ))}
               </select>
             </div>
-            <div className="text-xs text-[#5a2a10]">
-              Showing <strong>{data.total_filtered}</strong> open items for <strong>{buyerOwner}</strong> ·{" "}
-              <strong>{data.counts_by_severity["Critical"] ?? 0} Critical</strong> · Call suppliers on Critical items first.
+            <div className="text-xs">
+              Showing <strong>{data.total_filtered}</strong> items for <strong>{buyerOwner}</strong> ·{" "}
+              <strong>{data.counts_by_severity["Critical"] ?? 0} Critical</strong>
             </div>
           </div>
         )}
 
         {/* Stage Chips */}
-        <div className="mt-4 flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2">
           <button
+            type="button"
             onClick={() => setStage("")}
-            className={`rounded-full px-3 py-1 text-xs font-semibold ${
-              stage === "" ? "bg-[#1A1A1A] text-white" : "bg-[#F0F0F0] text-neutral-700"
-            }`}
+            className="focus-ring min-h-[36px] rounded-full px-3 py-1 text-xs font-semibold"
+            style={
+              stage === ""
+                ? { backgroundColor: "var(--bg-hero)", color: "var(--text-hero)" }
+                : { backgroundColor: "var(--bg-surface-2)", color: "var(--text-ink)" }
+            }
           >
             All Stages ({data.total_filtered})
           </button>
           {Object.entries(data.counts_by_stage).map(([st, cnt]) => (
             <button
               key={st}
+              type="button"
               onClick={() => setStage(stage === st ? "" : st)}
-              className={`rounded-full px-3 py-1 text-xs font-semibold ${
-                stage === st ? "bg-[#C45C26] text-white" : "bg-[#F0F0F0] text-neutral-700 hover:bg-neutral-200"
-              }`}
+              className="focus-ring min-h-[36px] rounded-full px-3 py-1 text-xs font-semibold"
+              style={
+                stage === st
+                  ? { backgroundColor: "var(--accent)", color: "#FFFFFF" }
+                  : { backgroundColor: "var(--bg-surface-2)", color: "var(--text-ink)" }
+              }
             >
               {st} ({cnt})
             </button>
@@ -355,59 +411,65 @@ export function InboxView({ asOf, onInspectOrder, onInspectPo }: Props) {
         </div>
 
         {/* Filters & Search */}
-        <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-6">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-6">
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search SO, FG, RM, PO, vendor..."
-            className="rounded-lg border border-black/15 px-3 py-1.5 text-sm lg:col-span-2"
+            aria-label="Search inbox"
+            className="focus-ring surface-subtle min-h-[44px] rounded-xl border px-3 py-1.5 text-sm lg:col-span-2"
+            style={{ borderColor: "var(--border-hair)" }}
           />
           <select
+            aria-label="Filter severity"
             value={severity}
             onChange={(e) => setSeverity(e.target.value)}
-            className="rounded-lg border border-black/15 bg-white px-2.5 py-1.5 text-sm"
+            className="focus-ring surface-subtle min-h-[44px] rounded-xl border px-2.5 py-1.5 text-sm"
+            style={{ borderColor: "var(--border-hair)" }}
           >
             <option value="">All severities</option>
             {data.facets.severities.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
+              <option key={s} value={s}>{s}</option>
             ))}
           </select>
           <select
+            aria-label="Filter customer"
             value={customer}
             onChange={(e) => setCustomer(e.target.value)}
-            className="rounded-lg border border-black/15 bg-white px-2.5 py-1.5 text-sm"
+            className="focus-ring surface-subtle min-h-[44px] rounded-xl border px-2.5 py-1.5 text-sm"
+            style={{ borderColor: "var(--border-hair)" }}
           >
             <option value="">All customers</option>
             {data.facets.customers.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
+              <option key={c} value={c}>{c}</option>
             ))}
           </select>
           <select
+            aria-label="Filter vendor"
             value={vendor}
             onChange={(e) => setVendor(e.target.value)}
-            className="rounded-lg border border-black/15 bg-white px-2.5 py-1.5 text-sm"
+            className="focus-ring surface-subtle min-h-[44px] rounded-xl border px-2.5 py-1.5 text-sm"
+            style={{ borderColor: "var(--border-hair)" }}
           >
             <option value="">All vendors</option>
             {data.facets.vendors.map((v) => (
-              <option key={v} value={v}>
-                {v}
-              </option>
+              <option key={v} value={v}>{v}</option>
             ))}
           </select>
           <div className="flex gap-1.5">
             <button
+              type="button"
               onClick={() => expandAll(true)}
-              className="flex-1 rounded-lg border border-black/15 px-2 py-1.5 text-xs font-semibold hover:bg-neutral-100"
+              className="focus-ring flex-1 min-h-[44px] rounded-xl border px-2 py-1.5 text-xs font-semibold"
+              style={{ borderColor: "var(--border-hair)" }}
             >
               Expand All
             </button>
             <button
+              type="button"
               onClick={() => expandAll(false)}
-              className="flex-1 rounded-lg border border-black/15 px-2 py-1.5 text-xs font-semibold hover:bg-neutral-100"
+              className="focus-ring flex-1 min-h-[44px] rounded-xl border px-2 py-1.5 text-xs font-semibold"
+              style={{ borderColor: "var(--border-hair)" }}
             >
               Collapse
             </button>
@@ -415,195 +477,201 @@ export function InboxView({ asOf, onInspectOrder, onInspectPo }: Props) {
         </div>
       </div>
 
-      {/* Engine vs Inbox Reconciliation */}
-      <div className="rounded-xl border border-black/10 bg-white px-4 py-3 text-xs text-neutral-700 shadow-sm flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <strong className="text-[#1A1A1A]">Inbox ↔ Engine Reconciliation:</strong>{" "}
-          {data.reconciliation.explanation}
+      {/* Compact Expandable Reconciliation Pill */}
+      <div className="surface-card rounded-xl px-4 py-2.5 text-xs shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-3 font-mono font-semibold">
+            <span>Engine ↔ Inbox (as of 15 Dec):</span>
+            <span style={{ color: "var(--ok)" }}>Matched: {data.reconciliation.matched_count}</span>
+            <span style={{ color: "var(--warn)" }}>Inbox-only: {data.reconciliation.inbox_only_count}</span>
+            <span style={{ color: "var(--accent-text)" }}>Engine-only: {data.reconciliation.engine_only_count}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowReconcileDetails((s) => !s)}
+            className="focus-ring font-semibold underline-offset-2 hover:underline min-h-[32px]"
+            style={{ color: "var(--accent-text)" }}
+          >
+            {showReconcileDetails ? "Hide details" : "Why do they differ?"}
+          </button>
         </div>
-        <div className="flex gap-3 font-mono font-semibold shrink-0">
-          <span className="text-emerald-800">Matched: {data.reconciliation.matched_count}</span>
-          <span className="text-amber-800">Inbox-only: {data.reconciliation.inbox_only_count}</span>
-          <span className="text-[#C45C26]">Engine-only: {data.reconciliation.engine_only_count}</span>
-        </div>
+        {showReconcileDetails && (
+          <p className="mt-2 pt-2 border-t text-xs" style={{ borderColor: "var(--border-hair)", color: "var(--text-muted)" }}>
+            {data.reconciliation.explanation}
+          </p>
+        )}
       </div>
 
-      {/* Collapsible Tree + Detail Side Panel */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-        <div className="space-y-3 lg:col-span-2">
-          {tree.map((cg) => {
-            const cKey = `C:${cg.customer}`;
-            const cOpen = !!expanded[cKey];
-            return (
-              <div key={cg.customer} className="rounded-xl border border-black/10 bg-white shadow-sm overflow-hidden">
-                <button
-                  onClick={() => toggle(cKey)}
-                  className="flex w-full items-center justify-between bg-[#F7F7F5] px-4 py-3 text-left hover:bg-neutral-200/60"
-                >
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-sm font-bold text-[#C45C26]">{cOpen ? "−" : "+"}</span>
-                    <span className="font-semibold text-base">{cg.customer}</span>
-                    <span className="rounded-full bg-white px-2 py-0.5 text-xs text-neutral-600">
-                      {cg.count} issue(s)
-                    </span>
-                  </div>
-                  <span className="text-sm font-bold tabular-nums text-[#C45C26]">{fmtInr(cg.risk)} risk</span>
-                </button>
-
-                {cOpen && (
-                  <div className="divide-y divide-black/5 px-4 py-2">
-                    {Array.from(cg.orders.values()).map((og) => {
-                      const sKey = `S:${cg.customer}:${og.so_id}`;
-                      const sOpen = !!expanded[sKey];
-                      return (
-                        <div key={og.so_id} className="py-2">
-                          <div className="flex items-center justify-between">
-                            <button
-                              onClick={() => toggle(sKey)}
-                              className="flex items-center gap-2 text-left text-sm"
-                            >
-                              <span className="font-mono font-bold text-neutral-500">{sOpen ? "▾" : "▸"}</span>
-                              <span className="font-mono font-bold text-[#1A1A1A]">{og.so_id}</span>
-                              <span className="text-xs text-neutral-500">
-                                Due {og.so_due_date} · Order {fmtInr(og.so_value)}
-                              </span>
-                            </button>
-                            <div className="flex items-center gap-3">
-                              <button
-                                onClick={() => onInspectOrder(og.so_id)}
-                                className="text-xs font-semibold text-[#C45C26] hover:underline"
-                              >
-                                Engine view →
-                              </button>
-                              <span className="text-xs font-semibold tabular-nums">{fmtInr(og.risk)}</span>
-                            </div>
-                          </div>
-
-                          {sOpen && (
-                            <div className="mt-2 ml-5 space-y-2 border-l-2 border-black/10 pl-3">
-                              {Array.from(og.fgs.entries()).map(([fgKey, fg]) => {
-                                const fKey = `F:${cg.customer}:${og.so_id}:${fgKey}`;
-                                const fOpen = expanded[fKey] ?? true;
-                                return (
-                                  <div key={fgKey}>
-                                    <button
-                                      onClick={() => toggle(fKey)}
-                                      className="flex w-full items-center justify-between text-left text-xs font-semibold text-neutral-800 py-1"
-                                    >
-                                      <span>
-                                        {fOpen ? "▾" : "▸"} {fg.fg_code} · {fg.fg_name} (Build {fg.build_date} ·{" "}
-                                        {fmtUnits(fg.planned_qty)} u)
-                                      </span>
-                                      <span className="tabular-nums text-neutral-500">
-                                        {fg.risk === null ? "Unknown Rs" : fmtInr(fg.risk)}
-                                      </span>
-                                    </button>
-                                    {fOpen && (
-                                      <div className="mt-1 space-y-1.5 pl-3">
-                                        {fg.items.map((item) => (
-                                          <button
-                                            key={item.id}
-                                            onClick={() => setSelected(item)}
-                                            className={`flex w-full items-center justify-between rounded-lg border px-3 py-2 text-left text-xs transition ${
-                                              selected?.id === item.id
-                                                ? "border-[#C45C26] bg-[#F2DBCC]/35"
-                                                : "border-black/10 bg-white hover:bg-[#F7F7F5]"
-                                            }`}
-                                          >
-                                            <div>
-                                              <div className="flex flex-wrap items-center gap-1.5">
-                                                <span className={`rounded border px-1.5 py-0.5 font-semibold ${sevCls(item.severity)}`}>
-                                                  {item.severity}
-                                                </span>
-                                                <span className="font-mono font-semibold">{item.rm_code}</span>
-                                                <span>{item.rm_name}</span>
-                                              </div>
-                                              <div className="mt-0.5 text-neutral-600">
-                                                Stage: <strong>{item.stage}</strong> · Owner: <strong>{item.owner}</strong> ·{" "}
-                                                {item.days_in_stage}d stuck
-                                              </div>
-                                            </div>
-                                            <div className="text-right tabular-nums shrink-0 ml-2">
-                                              <div>
-                                                Usable {fmtUnits(item.qty_usable)} / {fmtUnits(item.qty_needed)}
-                                              </div>
-                                              <div className="text-neutral-500">{item.po_id ?? "No PO"}</div>
-                                            </div>
-                                          </button>
-                                        ))}
-                                      </div>
-                                    )}
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Detail Side Panel */}
-        <div className="rounded-2xl border border-black/10 bg-white p-5 shadow-sm h-fit sticky top-20">
-          {selected ? (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <span className={`rounded border px-2 py-0.5 text-xs font-semibold ${sevCls(selected.severity)}`}>
-                  {selected.severity}
-                </span>
-                <span className="font-mono text-xs text-neutral-500">{selected.so_id}</span>
-              </div>
-              <h3 className="text-lg font-semibold">
-                {selected.rm_code} · {selected.rm_name}
-              </h3>
-              <div className="rounded-xl bg-[#F7F7F5] p-3 text-sm space-y-1">
-                <div><strong>Customer:</strong> {selected.customer}</div>
-                <div><strong>Finished Good:</strong> {selected.fg_code} ({selected.fg_name})</div>
-                <div><strong>Build Date:</strong> {selected.build_date} · Due: {selected.so_due_date}</div>
-                <div><strong>Needed vs Usable:</strong> {fmtUnits(selected.qty_needed)} vs {fmtUnits(selected.qty_usable)}</div>
-                <div><strong>Value at Risk:</strong> {selected.value_at_risk === null ? "Unknown" : fmtInr(selected.value_at_risk)}</div>
-                <div><strong>Stage:</strong> {selected.stage} ({selected.days_in_stage} days)</div>
-                <div><strong>Owner:</strong> {selected.owner}</div>
-                <div><strong>Vendor:</strong> {selected.vendor ?? "Not yet assigned"}</div>
-                <div><strong>PO:</strong> {selected.po_id ?? "Not yet raised"}</div>
-              </div>
-              <div>
-                <div className="text-xs font-bold uppercase text-neutral-500">Root Cause</div>
-                <p className="mt-0.5 text-sm">{selected.root_cause}</p>
-              </div>
-              <div className="rounded-xl border border-[#C45C26]/40 bg-[#F2DBCC]/40 p-3">
-                <div className="text-xs font-bold uppercase text-[#A84B1F]">Recommended Action</div>
-                <p className="mt-1 text-sm font-medium text-[#5a2a10]">{selected.recommended_action}</p>
-              </div>
-              <div className="flex gap-2 pt-1">
-                <button
-                  onClick={() => onInspectOrder(selected.so_id)}
-                  className="flex-1 rounded-lg bg-[#1A1A1A] px-3 py-2 text-xs font-semibold text-white"
-                >
-                  Open Order in Engine
-                </button>
-                {selected.po_id && (
+      {tree.length === 0 ? (
+        <EmptyStateCard title="No inbox problems match these filters" body="Try clearing your search or stage filter." />
+      ) : (
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+          <div className="space-y-3 lg:col-span-2">
+            {tree.map((cg) => {
+              const cKey = `C:${cg.customer}`;
+              const cOpen = !!expanded[cKey];
+              return (
+                <div key={cg.customer} className="surface-card rounded-xl overflow-hidden shadow-sm">
                   <button
-                    onClick={() => onInspectPo(selected.po_id!)}
-                    className="flex-1 rounded-lg bg-[#C45C26] px-3 py-2 text-xs font-semibold text-white"
+                    type="button"
+                    onClick={() => toggle(cKey)}
+                    className="focus-ring surface-subtle flex w-full min-h-[48px] items-center justify-between px-4 py-3 text-left"
                   >
-                    Open {selected.po_id}
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-sm font-bold" style={{ color: "var(--accent-text)" }}>
+                        {cOpen ? "−" : "+"}
+                      </span>
+                      <span className="font-semibold text-base">{cg.customer}</span>
+                      <span className="surface-card rounded-full px-2 py-0.5 text-xs" style={{ color: "var(--text-muted)" }}>
+                        {cg.count}
+                      </span>
+                    </div>
+                    <span className="text-sm font-bold tabular-nums" style={{ color: "var(--accent-text)" }}>
+                      {fmtInr(cg.risk)}
+                    </span>
                   </button>
-                )}
+
+                  {cOpen && (
+                    <div className="divide-y px-4 py-2" style={{ borderColor: "var(--border-hair)" }}>
+                      {Array.from(cg.orders.values()).map((og) => {
+                        const sKey = `S:${cg.customer}:${og.so_id}`;
+                        const sOpen = !!expanded[sKey];
+                        return (
+                          <div key={og.so_id} className="py-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <button
+                                type="button"
+                                onClick={() => toggle(sKey)}
+                                className="focus-ring flex min-h-[40px] items-center gap-2 text-left text-sm"
+                              >
+                                <span className="font-mono font-bold" style={{ color: "var(--text-muted)" }}>
+                                  {sOpen ? "▾" : "▸"}
+                                </span>
+                                <span className="font-mono font-bold">{og.so_id}</span>
+                                <span className="text-xs" style={{ color: "var(--text-muted)" }}>
+                                  Due {og.so_due_date}
+                                </span>
+                              </button>
+                              <div className="flex items-center gap-3">
+                                <button
+                                  type="button"
+                                  onClick={() => onInspectOrder(og.so_id)}
+                                  className="focus-ring text-xs font-semibold hover:underline"
+                                  style={{ color: "var(--accent-text)" }}
+                                >
+                                  Inspect →
+                                </button>
+                                <span className="text-xs font-semibold tabular-nums">{fmtInr(og.risk)}</span>
+                              </div>
+                            </div>
+
+                            {sOpen && (
+                              <div className="mt-2 ml-4 space-y-2 border-l-2 pl-3" style={{ borderColor: "var(--border-hair)" }}>
+                                {Array.from(og.fgs.entries()).map(([fgKey, fg]) => {
+                                  const fKey = `F:${cg.customer}:${og.so_id}:${fgKey}`;
+                                  const fOpen = expanded[fKey] ?? true;
+                                  return (
+                                    <div key={fgKey}>
+                                      <button
+                                        type="button"
+                                        onClick={() => toggle(fKey)}
+                                        className="focus-ring flex w-full min-h-[36px] items-center justify-between text-left text-xs font-semibold py-1"
+                                      >
+                                        <span>
+                                          {fOpen ? "▾" : "▸"} {fg.fg_code} · {fg.fg_name} ({fg.build_date} · {fmtUnits(fg.planned_qty)} u)
+                                        </span>
+                                        <span className="tabular-nums" style={{ color: "var(--text-muted)" }}>
+                                          {fg.risk === null ? "Unknown Rs" : fmtInr(fg.risk)}
+                                        </span>
+                                      </button>
+                                      {fOpen && (
+                                        <div className="mt-1 space-y-1.5 pl-2">
+                                          {fg.items.map((item) => (
+                                            <button
+                                              key={item.id}
+                                              type="button"
+                                              onClick={() => setSelected(item)}
+                                              className="focus-ring flex w-full min-h-[48px] items-center justify-between rounded-lg border px-3 py-2 text-left text-xs transition"
+                                              style={{
+                                                borderColor: selected?.id === item.id ? "var(--accent)" : "var(--border-hair)",
+                                                backgroundColor: selected?.id === item.id ? "var(--accent-soft)" : "var(--bg-surface)",
+                                              }}
+                                            >
+                                              <div>
+                                                <div className="flex flex-wrap items-center gap-1.5">
+                                                  <span className="rounded-full border px-2 py-0.5 font-semibold" style={sevStyle(item.severity)}>
+                                                    {item.severity}
+                                                  </span>
+                                                  <span className="font-mono font-semibold">{item.rm_code}</span>
+                                                  <span>{item.rm_name}</span>
+                                                </div>
+                                                <div className="mt-0.5" style={{ color: "var(--text-muted)" }}>
+                                                  {item.stage} · <strong>{item.owner}</strong> · {item.days_in_stage}d stuck
+                                                </div>
+                                              </div>
+                                              <div className="text-right tabular-nums shrink-0 ml-2">
+                                                <div>{fmtUnits(item.qty_usable)} / {fmtUnits(item.qty_needed)}</div>
+                                                <div style={{ color: "var(--text-muted)" }}>{item.po_id ?? "No PO"}</div>
+                                              </div>
+                                            </button>
+                                          ))}
+                                        </div>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Desktop Sticky Side Panel */}
+          <div className="hidden lg:block surface-card rounded-2xl p-5 shadow-sm h-fit sticky top-20">
+            {selected ? (
+              renderDetailPanel(selected)
+            ) : (
+              <div className="py-12 text-center text-sm" style={{ color: "var(--text-muted)" }}>
+                Select any raw material row in the tree to view root cause, owner, and recommended action.
               </div>
-            </div>
-          ) : (
-            <div className="py-12 text-center text-sm text-neutral-500">
-              Select any raw material row in the tree to view root cause, owner, and recommended action.
-            </div>
-          )}
+            )}
+          </div>
         </div>
-      </div>
+      )}
+
+      {/* Mobile Bottom Sheet for Selected Item */}
+      {selected && (
+        <div
+          className="fixed inset-0 z-50 flex items-end bg-black/50 lg:hidden"
+          onClick={() => setSelected(null)}
+        >
+          <div
+            className="surface-card w-full max-h-[85vh] overflow-y-auto rounded-t-2xl p-5 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-3 flex items-center justify-between">
+              <span className="text-xs font-bold uppercase" style={{ color: "var(--text-muted)" }}>
+                Problem Detail
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelected(null)}
+                className="focus-ring min-h-[40px] rounded-lg px-3 py-1 text-sm font-semibold"
+                style={{ color: "var(--accent-text)" }}
+              >
+                Close
+              </button>
+            </div>
+            {renderDetailPanel(selected)}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

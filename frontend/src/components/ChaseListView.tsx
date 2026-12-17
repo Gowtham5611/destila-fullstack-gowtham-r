@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react";
+import { useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
 import type { ChaseAction } from "../types/api";
-import { fmtInr, fmtUnits } from "../utils/format";
+import { downloadCsv, fmtInr, fmtUnits, plainActionType } from "../utils/format";
+import { EmptyStateCard, ErrorRetryCard, SkeletonTable } from "./QueryState";
 
 interface Props {
   asOf: string;
@@ -12,151 +14,351 @@ interface Props {
 }
 
 export function ChaseListView({ asOf, month, onSendToSim, onInspectOrder, onInspectPo }: Props) {
-  const [actions, setActions] = useState<ChaseAction[]>([]);
   const [ownerFilter, setOwnerFilter] = useState("");
   const [typeFilter, setTypeFilter] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [showAll, setShowAll] = useState(false);
+  const [showMinor, setShowMinor] = useState(false);
+  const [groupMode, setGroupMode] = useState<"flat" | "vendor" | "part">("flat");
 
-  useEffect(() => {
-    setLoading(true);
-    api
-      .getActions(asOf, month)
-      .then((res) => setActions(res.actions || []))
-      .finally(() => setLoading(false));
-  }, [asOf, month]);
+  const query = useQuery({
+    queryKey: ["actions", asOf, month],
+    queryFn: () => api.getActions(asOf, month),
+  });
 
-  const owners = Array.from(new Set(actions.map((a) => a.owner))).sort();
-  const types = Array.from(new Set(actions.map((a) => a.action_type))).sort();
+  const actions: ChaseAction[] = query.data?.actions || [];
+  const owners = useMemo(() => Array.from(new Set(actions.map((a) => a.owner))).sort(), [actions]);
+  const types = useMemo(() => Array.from(new Set(actions.map((a) => a.action_type))).sort(), [actions]);
 
-  const filtered = actions.filter(
-    (a) => (!ownerFilter || a.owner === ownerFilter) && (!typeFilter || a.action_type === typeFilter)
+  const filtered = useMemo(
+    () =>
+      actions.filter(
+        (a) => (!ownerFilter || a.owner === ownerFilter) && (!typeFilter || a.action_type === typeFilter)
+      ),
+    [actions, ownerFilter, typeFilter]
   );
+
+  const majorActions = useMemo(
+    () => filtered.filter((a) => a.readiness_points_unlocked >= 0.1),
+    [filtered]
+  );
+  const minorCount = filtered.length - majorActions.length;
+
+  const visibleBase = showMinor ? filtered : majorActions;
+  const visible = showAll ? visibleBase : visibleBase.slice(0, 15);
+
+  const grouped = useMemo(() => {
+    if (groupMode === "flat") return [];
+    const map = new Map<string, { key: string; units: number; value: number; items: ChaseAction[] }>();
+    for (const a of visibleBase) {
+      const k =
+        groupMode === "vendor"
+          ? a.vendor_name || "No vendor assigned (BOM / PO not raised)"
+          : a.rm_code
+          ? `${a.rm_code} · ${a.rm_name || ""}`
+          : a.target_key;
+      if (!map.has(k)) map.set(k, { key: k, units: 0, value: 0, items: [] });
+      const g = map.get(k)!;
+      g.units += a.units_unlocked;
+      g.value += a.value_unlocked_inr ?? 0;
+      g.items.push(a);
+    }
+    return Array.from(map.values()).sort((a, b) => b.value - a.value || b.units - a.units);
+  }, [groupMode, visibleBase]);
+
+  const exportCsv = () => {
+    downloadCsv(
+      `destila_chase_list_${month}_asof_${asOf}.csv`,
+      ["Rank", "Action", "Title", "Part", "PO", "Vendor", "Owner", "Days Stuck", "Units Unlocked", "Points", "INR Unlocked", "Why"],
+      filtered.map((a) => [
+        a.rank,
+        plainActionType(a.action_type),
+        a.title,
+        a.rm_code,
+        a.po_id,
+        a.vendor_name,
+        a.owner,
+        a.days_stuck,
+        a.units_unlocked,
+        a.readiness_points_unlocked,
+        a.value_unlocked_inr,
+        a.why_ranked,
+      ])
+    );
+  };
+
+  if (query.isLoading) return <SkeletonTable rows={8} />;
+  if (query.isError) return <ErrorRetryCard error={query.error} onRetry={() => void query.refetch()} />;
 
   return (
     <div className="space-y-4">
-      <div className="rounded-2xl border border-black/10 bg-white p-5 shadow-sm">
+      <div className="surface-card rounded-2xl p-5 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h2 className="text-xl font-semibold">Counterfactual Chase List</h2>
-            <p className="text-sm text-neutral-600">
-              Every action is tested by re-running the readiness engine with that single blocker resolved. Ranked by unlocked INR × urgency × recoverability.
+            <h1 className="text-xl font-semibold">What to chase first ({month})</h1>
+            <p className="text-sm" style={{ color: "var(--text-muted)" }}>
+              Each action is tested by fixing that single blocker in the engine. Ranked by unlocked INR × urgency × likelihood of recovery.
             </p>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <select
-              value={typeFilter}
-              onChange={(e) => setTypeFilter(e.target.value)}
-              className="rounded-lg border border-black/15 bg-white px-3 py-1.5 text-sm"
+          <div className="flex flex-wrap items-center gap-2 no-print">
+            <button
+              type="button"
+              onClick={exportCsv}
+              className="focus-ring min-h-[40px] rounded-xl border px-3 py-1.5 text-xs font-semibold"
+              style={{ borderColor: "var(--border-hair)" }}
             >
-              <option value="">All action types</option>
-              {types.map((t) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
-            </select>
-            <select
-              value={ownerFilter}
-              onChange={(e) => setOwnerFilter(e.target.value)}
-              className="rounded-lg border border-black/15 bg-white px-3 py-1.5 text-sm"
+              Download CSV
+            </button>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="focus-ring min-h-[40px] rounded-xl border px-3 py-1.5 text-xs font-semibold"
+              style={{ borderColor: "var(--border-hair)" }}
             >
-              <option value="">All owners</option>
-              {owners.map((o) => (
-                <option key={o} value={o}>
-                  {o}
-                </option>
-              ))}
-            </select>
+              Print / PDF
+            </button>
           </div>
         </div>
 
-        {loading ? (
-          <div className="py-12 text-center text-sm text-neutral-500">
-            Computing counterfactual chase impact...
+        {/* Controls */}
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <select
+            aria-label="Filter by action type"
+            value={typeFilter}
+            onChange={(e) => setTypeFilter(e.target.value)}
+            className="focus-ring surface-subtle min-h-[44px] rounded-xl border px-3 py-1.5 text-sm"
+            style={{ borderColor: "var(--border-hair)" }}
+          >
+            <option value="">All action types</option>
+            {types.map((t) => (
+              <option key={t} value={t}>
+                {plainActionType(t)}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Filter by owner"
+            value={ownerFilter}
+            onChange={(e) => setOwnerFilter(e.target.value)}
+            className="focus-ring surface-subtle min-h-[44px] rounded-xl border px-3 py-1.5 text-sm"
+            style={{ borderColor: "var(--border-hair)" }}
+          >
+            <option value="">All owners</option>
+            {owners.map((o) => (
+              <option key={o} value={o}>
+                {o}
+              </option>
+            ))}
+          </select>
+
+          <div className="flex rounded-xl border p-0.5" style={{ borderColor: "var(--border-hair)" }}>
+            {(["flat", "vendor", "part"] as const).map((gm) => (
+              <button
+                key={gm}
+                type="button"
+                onClick={() => setGroupMode(gm)}
+                className="focus-ring min-h-[40px] rounded-lg px-3 py-1 text-xs font-semibold capitalize"
+                style={
+                  groupMode === gm
+                    ? { backgroundColor: "var(--bg-hero)", color: "var(--text-hero)" }
+                    : { color: "var(--text-muted)" }
+                }
+              >
+                {gm === "flat" ? "Ranked list" : `Group by ${gm}`}
+              </button>
+            ))}
           </div>
-        ) : (
-          <div className="mt-4 overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="border-b border-black/10 text-xs uppercase text-neutral-500">
-                <tr>
-                  <th className="py-2.5 pr-3">Rank</th>
-                  <th className="py-2.5 pr-3">Action</th>
-                  <th className="py-2.5 pr-3">Part / PO / Vendor</th>
-                  <th className="py-2.5 pr-3">Owner</th>
-                  <th className="py-2.5 pr-3 text-right">Days Stuck</th>
-                  <th className="py-2.5 pr-3 text-right">Units Unlocked</th>
-                  <th className="py-2.5 pr-3 text-right">Pts</th>
-                  <th className="py-2.5 pr-3 text-right">Rs Unlocked</th>
-                  <th className="py-2.5 pr-3">Why Ranked Here</th>
-                  <th className="py-2.5 text-right">Sim</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-black/5">
-                {filtered.map((a) => (
-                  <tr key={a.action_id} className="hover:bg-[#F7F7F5]">
-                    <td className="py-3 pr-3 font-mono font-bold">#{a.rank}</td>
-                    <td className="py-3 pr-3">
-                      <span className="inline-block rounded-md bg-[#1A1A1A] px-2 py-0.5 text-xs font-semibold text-white">
-                        {a.action_type}
-                      </span>
-                      <div className="mt-1 font-medium text-[#1A1A1A]">{a.title}</div>
-                      <div className="mt-0.5 flex flex-wrap gap-1">
-                        {a.affected_orders.slice(0, 4).map((so) => (
-                          <button
-                            key={so}
-                            onClick={() => onInspectOrder(so)}
-                            className="rounded bg-[#F0F0F0] px-1.5 py-0.5 font-mono text-[11px] hover:bg-[#F2DBCC]"
-                          >
-                            {so}
-                          </button>
-                        ))}
-                        {a.affected_orders.length > 4 && (
-                          <span className="text-[11px] text-neutral-500">
-                            +{a.affected_orders.length - 4} more
-                          </span>
-                        )}
+
+          {minorCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowMinor((v) => !v)}
+              className="focus-ring min-h-[44px] rounded-xl border px-3 py-1.5 text-xs font-semibold"
+              style={{ borderColor: "var(--border-hair)" }}
+            >
+              {showMinor ? `Hide ${minorCount} minor actions (< 0.1 pt)` : `Show ${minorCount} minor actions (< 0.1 pt)`}
+            </button>
+          )}
+        </div>
+
+        {visible.length === 0 ? (
+          <div className="mt-4">
+            <EmptyStateCard
+              title="No matching chase actions"
+              body="No actions match the selected owner or type filter, or all remaining builds are already covered."
+            />
+          </div>
+        ) : groupMode !== "flat" ? (
+          <div className="mt-4 space-y-3">
+            {grouped.map((g) => (
+              <div key={g.key} className="surface-subtle rounded-xl border p-4" style={{ borderColor: "var(--border-hair)" }}>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                  <div className="font-semibold text-base">{g.key}</div>
+                  <div className="text-sm font-bold tabular-nums" style={{ color: "var(--accent-text)" }}>
+                    +{fmtUnits(g.units)} units · {fmtInr(g.value)} ({g.items.length} action{g.items.length > 1 ? "s" : ""})
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  {g.items.map((a) => (
+                    <div key={a.action_id} className="surface-card rounded-lg p-3 flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <span className="font-mono font-bold mr-2">#{a.rank}</span>
+                        <span className="font-semibold">{a.title}</span>
+                        <div className="text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>
+                          Owner: <strong>{a.owner}</strong> · {a.days_stuck}d stuck · {a.affected_orders_count} order(s)
+                        </div>
                       </div>
-                    </td>
-                    <td className="py-3 pr-3 text-xs">
-                      {a.rm_code && <div className="font-mono">{a.rm_code}</div>}
-                      {a.po_id && (
-                        <button
-                          onClick={() => onInspectPo(a.po_id!)}
-                          className="font-mono font-semibold text-[#C45C26] hover:underline"
-                        >
-                          {a.po_id}
-                        </button>
-                      )}
-                      {a.vendor_name && <div className="text-neutral-600">{a.vendor_name}</div>}
-                    </td>
-                    <td className="py-3 pr-3">
-                      <div className="font-semibold">{a.owner}</div>
-                      <div className="text-xs text-neutral-500">{a.owner_role}</div>
-                    </td>
-                    <td className="py-3 pr-3 text-right tabular-nums">{a.days_stuck}d</td>
-                    <td className="py-3 pr-3 text-right font-bold text-[#C45C26] tabular-nums">
-                      +{fmtUnits(a.units_unlocked)}
-                    </td>
-                    <td className="py-3 pr-3 text-right font-semibold tabular-nums">
-                      +{a.readiness_points_unlocked.toFixed(1)}
-                    </td>
-                    <td className="py-3 pr-3 text-right font-semibold text-emerald-800 tabular-nums">
-                      {fmtInr(a.value_unlocked_inr)}
-                    </td>
-                    <td className="py-3 pr-3 text-xs text-neutral-600 max-w-xs">{a.why_ranked}</td>
-                    <td className="py-3 text-right">
                       <button
+                        type="button"
                         onClick={() => onSendToSim(a)}
-                        className="rounded-lg border border-[#C45C26] px-2.5 py-1 text-xs font-semibold text-[#C45C26] hover:bg-[#C45C26] hover:text-white"
+                        className="focus-ring min-h-[40px] rounded-lg border px-3 py-1 text-xs font-semibold"
+                        style={{ borderColor: "var(--accent)", color: "var(--accent-text)" }}
                       >
                         Simulate
                       </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
           </div>
+        ) : (
+          <>
+            {/* Mobile Cards */}
+            <div className="mt-4 space-y-3 md:hidden">
+              {visible.map((a) => (
+                <div key={a.action_id} className="surface-subtle rounded-xl border p-4 space-y-2" style={{ borderColor: "var(--border-hair)" }}>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono font-bold text-sm">
+                      #{a.rank} · {plainActionType(a.action_type)}
+                    </span>
+                    <span className="font-bold text-sm tabular-nums" style={{ color: "var(--accent-text)" }}>
+                      +{fmtUnits(a.units_unlocked)} u ({fmtInr(a.value_unlocked_inr)})
+                    </span>
+                  </div>
+                  <div className="font-semibold text-base">{a.title}</div>
+                  <div className="text-sm" style={{ color: "var(--text-muted)" }}>
+                    Owner: <strong style={{ color: "var(--text-ink)" }}>{a.owner}</strong> ({a.owner_role}) · {a.days_stuck}d stuck
+                  </div>
+                  <div className="text-xs" style={{ color: "var(--text-muted)" }}>{a.why_ranked}</div>
+                  <button
+                    type="button"
+                    onClick={() => onSendToSim(a)}
+                    className="focus-ring w-full min-h-[44px] rounded-xl font-semibold text-sm text-white"
+                    style={{ backgroundColor: "var(--accent)" }}
+                  >
+                    Simulate in What-If
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            {/* Desktop Table */}
+            <div className="mt-4 hidden md:block overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="border-b text-xs uppercase" style={{ borderColor: "var(--border-hair)", color: "var(--text-muted)" }}>
+                  <tr>
+                    <th className="py-2.5 pr-3">Rank</th>
+                    <th className="py-2.5 pr-3">Action</th>
+                    <th className="py-2.5 pr-3">Part / PO / Vendor</th>
+                    <th className="py-2.5 pr-3">Owner</th>
+                    <th className="py-2.5 pr-3 text-right">Days Stuck</th>
+                    <th className="py-2.5 pr-3 text-right">Units</th>
+                    <th className="py-2.5 pr-3 text-right">Pts</th>
+                    <th className="py-2.5 pr-3 text-right">Rs Unlocked</th>
+                    <th className="py-2.5 pr-3">Why Ranked Here</th>
+                    <th className="py-2.5 text-right no-print">Sim</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y" style={{ borderColor: "var(--border-hair)" }}>
+                  {visible.map((a) => (
+                    <tr key={a.action_id}>
+                      <td className="py-3 pr-3 font-mono font-bold">#{a.rank}</td>
+                      <td className="py-3 pr-3">
+                        <span
+                          className="inline-block rounded-md px-2 py-0.5 text-xs font-semibold text-white"
+                          style={{ backgroundColor: "var(--bg-hero)" }}
+                        >
+                          {plainActionType(a.action_type)}
+                        </span>
+                        <div className="mt-1 font-medium">{a.title}</div>
+                        <div className="mt-1 flex flex-wrap gap-1">
+                          {a.affected_orders.slice(0, 4).map((so) => (
+                            <button
+                              key={so}
+                              type="button"
+                              onClick={() => onInspectOrder(so)}
+                              className="focus-ring surface-subtle rounded px-1.5 py-0.5 font-mono text-xs hover:underline"
+                            >
+                              {so}
+                            </button>
+                          ))}
+                          {a.affected_orders.length > 4 && (
+                            <span className="text-xs" style={{ color: "var(--text-muted)" }}>
+                              +{a.affected_orders.length - 4} more
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="py-3 pr-3 text-xs">
+                        {a.rm_code && <div className="font-mono">{a.rm_code}</div>}
+                        {a.po_id && (
+                          <button
+                            type="button"
+                            onClick={() => onInspectPo(a.po_id!)}
+                            className="focus-ring font-mono font-semibold hover:underline"
+                            style={{ color: "var(--accent-text)" }}
+                          >
+                            {a.po_id}
+                          </button>
+                        )}
+                        {a.vendor_name && <div style={{ color: "var(--text-muted)" }}>{a.vendor_name}</div>}
+                      </td>
+                      <td className="py-3 pr-3">
+                        <div className="font-semibold">{a.owner}</div>
+                        <div className="text-xs" style={{ color: "var(--text-muted)" }}>{a.owner_role}</div>
+                      </td>
+                      <td className="py-3 pr-3 text-right tabular-nums">{a.days_stuck}d</td>
+                      <td className="py-3 pr-3 text-right font-bold tabular-nums" style={{ color: "var(--accent-text)" }}>
+                        +{fmtUnits(a.units_unlocked)}
+                      </td>
+                      <td className="py-3 pr-3 text-right font-semibold tabular-nums">
+                        +{a.readiness_points_unlocked.toFixed(1)}
+                      </td>
+                      <td className="py-3 pr-3 text-right font-semibold tabular-nums" style={{ color: "var(--ok)" }}>
+                        {fmtInr(a.value_unlocked_inr)}
+                      </td>
+                      <td className="py-3 pr-3 text-sm max-w-xs" style={{ color: "var(--text-muted)" }}>
+                        {a.why_ranked}
+                      </td>
+                      <td className="py-3 text-right no-print">
+                        <button
+                          type="button"
+                          onClick={() => onSendToSim(a)}
+                          className="focus-ring min-h-[40px] rounded-lg border px-3 py-1 text-xs font-semibold"
+                          style={{ borderColor: "var(--accent)", color: "var(--accent-text)" }}
+                        >
+                          Simulate
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {visibleBase.length > 15 && (
+              <div className="mt-4 text-center no-print">
+                <button
+                  type="button"
+                  onClick={() => setShowAll((s) => !s)}
+                  className="focus-ring min-h-[44px] rounded-xl border px-4 py-2 text-sm font-semibold"
+                  style={{ borderColor: "var(--border-hair)" }}
+                >
+                  {showAll ? "Show top 15 only" : `Show all ${visibleBase.length} actions`}
+                </button>
+              </div>
+            )}
+          </>
         )}
       </div>
     </div>

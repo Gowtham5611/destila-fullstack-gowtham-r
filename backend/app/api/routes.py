@@ -325,8 +325,8 @@ def get_dashboard(
         risk_str = "Unknown Rs"
     unk_note = " (excludes orders with Unknown price)" if m.has_unknown_price else ""
     headline = (
-        f"About {m.expected_pct:.0f}% of {month_s}'s plan (range {m.low_pct:.0f}–{m.high_pct:.0f}%) "
-        f"can be built on time. {risk_str} of customer orders are at risk{unk_note}."
+        f"About {m.expected_pct:.0f}% of {month_s}'s plan (likely range {m.low_pct:.0f}–{m.high_pct:.0f}%) "
+        f"can be built on time. This month's plan: {risk_str} of customer orders at risk{unk_note}."
     )
 
     days_out = [

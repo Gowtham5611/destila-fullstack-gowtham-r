@@ -3,9 +3,23 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Destila · Factory Readiness Intelligence</title>
+    <title>Destila · Factory Readiness</title>
+    <script>
+      (function () {
+        try {
+          var pref = localStorage.getItem("destila_theme") || "system";
+          var dark =
+            pref === "dark" ||
+            (pref === "system" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+          document.documentElement.dataset.theme = dark ? "dark" : "light";
+          document.documentElement.dataset.themePref = pref;
+        } catch (e) {
+          document.documentElement.dataset.theme = "light";
+        }
+      })();
+    </script>
   </head>
-  <body class="bg-[#F7F7F5] text-[#1A1A1A] antialiased">
+  <body>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

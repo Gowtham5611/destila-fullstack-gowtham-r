@@ -4,13 +4,15 @@ import {
   CartesianGrid,
   ComposedChart,
   Legend,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from "recharts";
 import type { ChaseAction, DashboardResponse } from "../types/api";
-import { fmtInr, fmtPct, fmtUnits } from "../utils/format";
+import { downloadCsv, fmtInr, fmtPct, fmtUnits, plainActionType } from "../utils/format";
+import { InfoPopover } from "./InfoPopover";
 import { StatusBadge } from "./StatusBadge";
 
 interface Props {
@@ -36,273 +38,471 @@ export function OverviewView({
   const m = data.metrics;
   const pi = data.plan_integrity;
 
-  const chartData = data.days.map((d) => ({
-    day: d.build_date.slice(5),
-    fullDate: d.build_date,
-    planned: d.metrics.planned_units,
-    expected: d.metrics.expected_units,
-    today: d.metrics.can_build_today_units ?? 0,
-    isPast: d.is_past,
-  }));
+  const todayShort = data.as_of.slice(5);
+  const chartData = data.days.map((d) => {
+    const dt = new Date(`${d.build_date}T00:00:00`);
+    const isSunday = dt.getDay() === 0;
+    return {
+      day: d.build_date.slice(5),
+      label: isSunday ? `${d.build_date.slice(8)} (Sun)` : d.build_date.slice(8),
+      fullDate: d.build_date,
+      planned: d.metrics.planned_units,
+      expected: d.metrics.expected_units,
+      today: d.metrics.can_build_today_units ?? 0,
+      isPast: d.is_past,
+    };
+  });
+
+  const hasTodayInMonth = chartData.some((d) => d.day === todayShort);
+
+  const exportOverviewCsv = () => {
+    downloadCsv(
+      `destila_overview_${data.month}_asof_${data.as_of}.csv`,
+      ["Order", "Customer", "Due Date", "Planned Units", "Can Build Today", "Expected Units", "Readiness %", "Value at Risk INR", "Why"],
+      data.orders.map((o) => [
+        o.so_id,
+        o.customer_name,
+        o.due_date,
+        o.metrics.planned_units,
+        o.metrics.can_build_today_units,
+        o.metrics.expected_units,
+        o.metrics.expected_pct,
+        o.metrics.value_at_risk_inr,
+        o.why_sentence,
+      ])
+    );
+  };
 
   return (
     <div className="space-y-6">
-      {/* Headline CEO Answer */}
-      <div className="rounded-2xl border border-black/10 bg-[#1A1A1A] p-6 text-[#F7F7F5] shadow-sm">
+      {/* ABOVE THE FOLD: Headline + Exactly 3 KPI Cards */}
+      <section
+        aria-label="Monthly Readiness Headline"
+        className="rounded-2xl p-5 sm:p-6 shadow-sm"
+        style={{ backgroundColor: "var(--bg-hero)", color: "var(--text-hero)" }}
+      >
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <span className="text-xs font-semibold uppercase tracking-widest text-[#D4A574]">
-            CEO Morning Answer · As of {data.as_of} · Plan {data.month}
+          <span className="text-xs font-semibold uppercase tracking-widest" style={{ color: "#E5B486" }}>
+            This month&apos;s plan ({data.month}) · As of {data.as_of}
           </span>
           <button
+            type="button"
             onClick={onGoDataTrust}
-            className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
-              data.confidence.level === "High"
-                ? "border-emerald-400/40 bg-emerald-950/60 text-emerald-200"
-                : data.confidence.level === "Medium"
-                ? "border-amber-400/40 bg-amber-950/60 text-amber-200"
-                : "border-red-400/40 bg-red-950/60 text-red-200"
-            }`}
+            className="focus-ring min-h-[36px] rounded-full border px-3 py-1 text-xs font-semibold transition"
+            style={{
+              borderColor: "rgba(255,255,255,0.22)",
+              backgroundColor: "rgba(255,255,255,0.08)",
+              color: "var(--text-hero)",
+            }}
           >
             Data Confidence: {data.confidence.level} ({data.confidence.score_pct}%)
           </button>
         </div>
 
-        <h2 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">
+        <h1 className="mt-2.5 text-xl font-semibold tracking-tight sm:text-3xl leading-snug">
           {data.headline_sentence}
-        </h2>
+        </h1>
 
-        {/* 3 Core Numbers */}
-        <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-4">
-          <div className="rounded-xl border border-white/10 bg-white/5 p-4">
-            <div className="text-xs uppercase tracking-wider text-neutral-400">
-              1. Can build today (physical passed stock)
+        {/* Exactly 3 KPI Cards */}
+        <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-3">
+          <div className="rounded-xl border border-white/15 bg-white/5 p-4">
+            <div className="text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--text-hero-muted)" }}>
+              1. Can build today
             </div>
-            <div className="mt-1 text-3xl font-bold tabular-nums text-white">
+            <div className="mt-1 text-3xl font-bold tabular-nums">
               {m.can_build_today_pct !== null ? fmtPct(m.can_build_today_pct) : "Unknown"}
             </div>
-            <div className="mt-1 text-sm text-neutral-300 tabular-nums">
+            <div className="mt-1 text-sm tabular-nums" style={{ color: "var(--text-hero-muted)" }}>
               {m.can_build_today_units !== null
-                ? `${fmtUnits(m.can_build_today_units)} / ${fmtUnits(m.planned_units)} units`
-                : "No inventory snapshot <= as_of"}
+                ? `${fmtUnits(m.can_build_today_units)} / ${fmtUnits(m.planned_units)} units (passed stock only)`
+                : "No inventory snapshot on or before this date"}
+            </div>
+            <div className="mt-2">
+              <InfoPopover
+                darkSurface
+                label="Can build today"
+                explanation="Units buildable right now using only physical, quality-passed warehouse stock (plus actual builds already completed before as_of). Unapproved POs and receipts waiting for quality check are excluded."
+              />
             </div>
           </div>
 
-          <div className="rounded-xl border-2 border-[#C45C26] bg-[#C45C26]/15 p-4">
-            <div className="text-xs uppercase tracking-wider text-[#F2DBCC]">
-              2. Expected by build date (risk-adjusted)
+          <div
+            className="rounded-xl border-2 p-4"
+            style={{ borderColor: "var(--accent)", backgroundColor: "rgba(196, 92, 38, 0.18)" }}
+          >
+            <div className="text-xs font-semibold uppercase tracking-wider" style={{ color: "#FAD4BC" }}>
+              2. Expected by build date
             </div>
-            <div className="mt-1 text-3xl font-bold tabular-nums text-white">
-              {fmtPct(m.expected_pct)}
+            <div className="mt-1 text-3xl font-bold tabular-nums">{fmtPct(m.expected_pct)}</div>
+            <div className="mt-1 text-sm tabular-nums" style={{ color: "#FAD4BC" }}>
+              {fmtUnits(m.expected_units)} / {fmtUnits(m.planned_units)} units · At risk:{" "}
+              <strong>{fmtInr(m.value_at_risk_inr)}</strong>
             </div>
-            <div className="mt-1 text-sm text-[#F2DBCC] tabular-nums">
-              {fmtUnits(m.expected_units)} / {fmtUnits(m.planned_units)} units
+            {m.has_unknown_price && (
+              <div className="mt-0.5 text-xs" style={{ color: "#FCD34D" }}>
+                +{fmtUnits(m.unknown_price_units)} units have Unknown price
+              </div>
+            )}
+            <div className="mt-1.5">
+              <InfoPopover
+                darkSurface
+                label="Expected by build date"
+                explanation="Completed actuals before as_of plus future lines weighted by each supplier's historical delay distribution (shrunk toward lane average), PO approval status, and quality-check pass rate."
+              />
             </div>
           </div>
 
-          <div className="rounded-xl border border-white/10 bg-white/5 p-4">
-            <div className="text-xs uppercase tracking-wider text-neutral-400">
-              3. Monte Carlo Range (P10–P90)
+          <div className="rounded-xl border border-white/15 bg-white/5 p-4">
+            <div className="text-xs font-semibold uppercase tracking-wider" style={{ color: "var(--text-hero-muted)" }}>
+              3. Likely range
             </div>
-            <div className="mt-1 text-3xl font-bold tabular-nums text-white">
+            <div className="mt-1 text-3xl font-bold tabular-nums">
               {fmtPct(m.low_pct)} – {fmtPct(m.high_pct)}
             </div>
-            <div className="mt-1 text-sm text-neutral-300 tabular-nums">
-              {fmtUnits(m.low_units)} – {fmtUnits(m.high_units)} units (truck-correlated)
+            <div className="mt-1 text-sm tabular-nums" style={{ color: "var(--text-hero-muted)" }}>
+              {fmtUnits(m.low_units)} – {fmtUnits(m.high_units)} units
             </div>
-          </div>
-
-          <div className="rounded-xl border border-white/10 bg-white/5 p-4">
-            <div className="text-xs uppercase tracking-wider text-neutral-400">
-              Customer Value at Risk
-            </div>
-            <div className="mt-1 text-3xl font-bold tabular-nums text-amber-300">
-              {fmtInr(m.value_at_risk_inr)}
-            </div>
-            <div className="mt-1 text-xs text-neutral-300">
-              {m.has_unknown_price
-                ? `+ ${fmtUnits(m.unknown_price_units)} units with Unknown price`
-                : `Out of ${fmtInr(m.planned_value_inr)} total plan value`}
+            <div className="mt-2">
+              <InfoPopover
+                darkSurface
+                label="Likely range"
+                explanation="80% confidence interval (Monte Carlo P10–P90 across 500 seeded simulations). Parts on the same purchase order share one truck arrival draw so multi-part delays move together."
+              />
             </div>
           </div>
         </div>
+      </section>
 
-        {/* Already Built vs Remaining Forecast Breakdown */}
-        <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-white/10 pt-3 text-sm text-neutral-300">
-          <span>
-            <strong className="text-white">Already built against {data.month} plan:</strong>{" "}
-            {fmtUnits(data.past_built_against_plan)} / {fmtUnits(data.past_planned_units)} past-day units
-          </span>
-          {data.carryover_catchup_built > 0 && (
-            <span>
-              <strong className="text-amber-300">+ Catch-up for prior months:</strong>{" "}
-              {fmtUnits(data.carryover_catchup_built)} units built before {data.as_of}
-            </span>
+      {/* ABOVE THE FOLD: Top 3 Things to Chase with Owner */}
+      <section aria-label="Top 3 actions to chase" className="surface-card rounded-2xl p-5 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-lg font-semibold">Top 3 things to chase first</h2>
+            <p className="text-sm" style={{ color: "var(--text-muted)" }}>
+              Ranked by customer INR unlocked × urgency × likelihood of recovery.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 no-print">
+            <button
+              type="button"
+              onClick={exportOverviewCsv}
+              className="focus-ring min-h-[40px] rounded-xl border px-3 py-1.5 text-xs font-semibold"
+              style={{ borderColor: "var(--border-hair)" }}
+            >
+              Download CSV
+            </button>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="focus-ring min-h-[40px] rounded-xl border px-3 py-1.5 text-xs font-semibold"
+              style={{ borderColor: "var(--border-hair)" }}
+            >
+              Print / PDF
+            </button>
+            <button
+              type="button"
+              onClick={onGoChase}
+              className="focus-ring min-h-[40px] rounded-xl px-3.5 py-1.5 text-xs font-semibold text-white"
+              style={{ backgroundColor: "var(--accent)" }}
+            >
+              All chase actions →
+            </button>
+          </div>
+        </div>
+
+        <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-3">
+          {data.top_actions.slice(0, 3).map((act) => (
+            <div key={act.action_id} className="surface-subtle rounded-xl border p-4 flex flex-col justify-between" style={{ borderColor: "var(--border-hair)" }}>
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className="rounded-md px-2 py-0.5 text-xs font-bold text-white"
+                    style={{ backgroundColor: "var(--bg-hero)" }}
+                  >
+                    #{act.rank} · {plainActionType(act.action_type)}
+                  </span>
+                  <span className="text-sm font-bold tabular-nums" style={{ color: "var(--accent-text)" }}>
+                    +{fmtUnits(act.units_unlocked)} units
+                  </span>
+                </div>
+                <div className="mt-2 text-base font-semibold">{act.title}</div>
+              </div>
+              <div className="mt-3 pt-2 border-t text-sm flex items-center justify-between gap-2" style={{ borderColor: "var(--border-hair)" }}>
+                <div>
+                  <div>
+                    Owner: <strong>{act.owner}</strong>
+                  </div>
+                  <div className="text-xs font-semibold tabular-nums" style={{ color: "var(--ok)" }}>
+                    {fmtInr(act.value_unlocked_inr)} unlocked
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onSendActionToSim(act)}
+                  className="focus-ring no-print min-h-[40px] rounded-lg border px-2.5 py-1 text-xs font-semibold"
+                  style={{ borderColor: "var(--accent)", color: "var(--accent-text)" }}
+                >
+                  Simulate →
+                </button>
+              </div>
+            </div>
+          ))}
+          {data.top_actions.length === 0 && (
+            <div className="md:col-span-3 rounded-xl p-4 text-sm" style={{ backgroundColor: "var(--ok-bg)", color: "var(--ok)" }}>
+              No open blockers detected for remaining builds in {data.month}.
+            </div>
           )}
-          <span>
-            <strong className="text-white">Remaining planned ({data.as_of}+):</strong>{" "}
-            {fmtUnits(data.future_expected_units)} expected / {fmtUnits(data.future_planned_units)} units
+        </div>
+      </section>
+
+      {/* BELOW THE FOLD: Plan Integrity + Already Built Split */}
+      <section aria-label="Plan scope and deferred orders" className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <div className="surface-card rounded-2xl p-5">
+          <div className="text-xs font-bold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
+            Completed vs Remaining Forecast ({data.month})
+          </div>
+          <div className="mt-2 space-y-1.5 text-sm">
+            {data.past_planned_units > 0 ? (
+              <div>
+                Already built against {data.month} plan:{" "}
+                <strong className="tabular-nums">
+                  {fmtUnits(data.past_built_against_plan)} / {fmtUnits(data.past_planned_units)}
+                </strong>{" "}
+                past-day units
+              </div>
+            ) : (
+              <div>No scheduled build days in {data.month} before {data.as_of}.</div>
+            )}
+            {data.carryover_catchup_built > 0 && (
+              <div style={{ color: "var(--warn)" }}>
+                Prior-month catch-up built before {data.as_of}:{" "}
+                <strong className="tabular-nums">{fmtUnits(data.carryover_catchup_built)} units</strong>
+              </div>
+            )}
+            <div>
+              Remaining planned ({data.as_of} onward):{" "}
+              <strong className="tabular-nums">
+                {fmtUnits(data.future_expected_units)} expected / {fmtUnits(data.future_planned_units)} units
+              </strong>
+            </div>
+          </div>
+        </div>
+
+        {(pi.deferred_out_units > 0 || pi.carried_over_units > 0 || pi.cancelled_so_units > 0) && (
+          <div
+            className="rounded-2xl border p-5"
+            style={{
+              backgroundColor: "var(--accent-soft)",
+              borderColor: "var(--accent)",
+              color: "var(--accent-soft-ink)",
+            }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <div className="text-xs font-bold uppercase tracking-wider">
+                  Plan Integrity · Score if deferred orders are counted
+                </div>
+                <p className="mt-1 text-sm">
+                  {fmtUnits(pi.deferred_out_units)} units ({pi.deferred_out_lines} lines) due this month were moved to next month&apos;s plan;{" "}
+                  {fmtUnits(pi.carried_over_units)} units were carried over from earlier months.
+                  {pi.cancelled_so_units > 0 && ` ${fmtUnits(pi.cancelled_so_units)} units belong to cancelled orders.`}
+                </p>
+              </div>
+              <div className="flex items-center gap-3 tabular-nums">
+                <div className="text-right">
+                  <div className="text-xs">This plan</div>
+                  <div className="text-xl font-bold">{fmtPct(pi.reported_score_pct)}</div>
+                </div>
+                <div className="text-lg font-bold">→</div>
+                <div className="text-right">
+                  <div className="text-xs">If deferred counted</div>
+                  <div className="text-2xl font-bold">{fmtPct(pi.honest_score_pct)}</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* BELOW THE FOLD: Daily Spread Chart (horizontally scrollable on phones) */}
+      <section aria-label="Daily readiness chart" className="surface-card rounded-2xl p-5 shadow-sm">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-lg font-semibold">Daily Plan Spread &amp; Readiness ({data.month})</h3>
+            <p className="text-sm" style={{ color: "var(--text-muted)" }}>
+              Tap any day bar to inspect orders and parts for that date. Sundays are marked (Sun).
+            </p>
+          </div>
+          <span className="text-sm font-medium tabular-nums" style={{ color: "var(--text-muted)" }}>
+            Total: {fmtUnits(m.planned_units)} units
           </span>
         </div>
-      </div>
-
-      {/* Plan Integrity Honest Score Banner */}
-      {(pi.deferred_out_units > 0 || pi.carried_over_units > 0 || pi.cancelled_so_units > 0) && (
-        <div className="rounded-xl border border-[#C45C26]/30 bg-[#F2DBCC]/50 p-4 text-[#5a2a10]">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <div className="text-xs font-bold uppercase tracking-wider text-[#A84B1F]">
-                Plan Integrity Check · Reported vs Honest Score
-              </div>
-              <p className="mt-1 text-sm font-medium">{pi.explanation}</p>
-            </div>
-            <div className="flex items-center gap-4 text-right tabular-nums">
-              <div>
-                <div className="text-xs text-[#A84B1F]">Reported Score</div>
-                <div className="text-xl font-bold">{fmtPct(pi.reported_score_pct)}</div>
-              </div>
-              <div className="text-xl font-bold">→</div>
-              <div>
-                <div className="text-xs text-[#A84B1F]">Honest Score</div>
-                <div className="text-2xl font-bold text-[#A84B1F]">{fmtPct(pi.honest_score_pct)}</div>
-              </div>
-            </div>
-          </div>
-          <div className="mt-2 flex flex-wrap gap-3 text-xs font-medium">
-            <span className="rounded-md bg-white/70 px-2.5 py-1">
-              Deferred out to next month: {fmtUnits(pi.deferred_out_units)} units ({pi.deferred_out_lines} lines)
-            </span>
-            <span className="rounded-md bg-white/70 px-2.5 py-1">
-              Carried over past due date: {fmtUnits(pi.carried_over_units)} units ({pi.carried_over_lines} lines)
-            </span>
-            {pi.cancelled_so_units > 0 && (
-              <span className="rounded-md bg-red-100 px-2.5 py-1 text-red-900">
-                Cancelled SO still in plan: {fmtUnits(pi.cancelled_so_units)} units ({pi.cancelled_so_lines} lines)
-              </span>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Daily Spread Chart + Top 3 Things to Chase */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <div className="rounded-2xl border border-black/10 bg-white p-5 shadow-sm lg:col-span-2">
-          <div className="mb-3 flex items-center justify-between">
-            <div>
-              <h3 className="text-lg font-semibold">Daily Plan Spread & Readiness</h3>
-              <p className="text-xs text-neutral-500">
-                Click any day bar to drill into orders, products, and missing parts for that date.
-              </p>
-            </div>
-            <span className="text-xs text-neutral-500 tabular-nums">
-              Total: {fmtUnits(m.planned_units)} planned units
-            </span>
-          </div>
-          <div className="h-72 w-full">
+        <div className="overflow-x-auto pb-2">
+          <div className="h-72 min-w-[620px] w-full">
             <ResponsiveContainer width="100%" height="100%">
               <ComposedChart
                 data={chartData}
+                margin={{ top: 18, right: 16, left: 4, bottom: 8 }}
                 onClick={(st) => {
                   const p = st?.activePayload?.[0]?.payload;
                   if (p?.fullDate) onDrillDay(p.fullDate);
                 }}
               >
-                <CartesianGrid strokeDasharray="3 3" stroke="#E7E5E4" />
-                <XAxis dataKey="day" tick={{ fontSize: 12 }} />
-                <YAxis tick={{ fontSize: 12 }} />
-                <Tooltip
-                  formatter={(value: any, name: string) => [fmtUnits(Number(value)), name]}
-                  labelFormatter={(l) => `Build Date: ${data.month}-${String(l).slice(3)}`}
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
+                <XAxis dataKey="day" tick={{ fontSize: 12, fill: "var(--text-muted)" }} />
+                <YAxis
+                  tick={{ fontSize: 12, fill: "var(--text-muted)" }}
+                  label={{ value: "Units", angle: -90, position: "insideLeft", fill: "var(--text-muted)", fontSize: 12 }}
                 />
-                <Legend />
-                <Bar dataKey="planned" name="Planned Units" fill="#E7E5E4" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="expected" name="Expected / Built" fill="#C45C26" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="today" name="Can Build Today" fill="#3D7A3D" radius={[4, 4, 0, 0]} />
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-hair)",
+                    color: "var(--text-ink)",
+                    borderRadius: "10px",
+                  }}
+                  formatter={(value: any, name: string) => [fmtUnits(Number(value)), name]}
+                  labelFormatter={(_, payload) => {
+                    const row = payload?.[0]?.payload;
+                    return row ? `Build Date: ${row.fullDate}` : "";
+                  }}
+                />
+                <Legend wrapperStyle={{ fontSize: "13px" }} />
+                {hasTodayInMonth && (
+                  <ReferenceLine
+                    x={todayShort}
+                    stroke="var(--accent)"
+                    strokeWidth={2}
+                    strokeDasharray="4 4"
+                    label={{ value: "Today", position: "top", fill: "var(--accent)", fontSize: 12, fontWeight: 700 }}
+                  />
+                )}
+                <Bar dataKey="planned" name="Planned Units" fill="var(--chart-bar-muted)" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="expected" name="Expected / Built" fill="var(--accent)" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="today" name="Can Build Today" fill="var(--ok)" radius={[4, 4, 0, 0]} />
               </ComposedChart>
             </ResponsiveContainer>
           </div>
         </div>
+      </section>
 
-        {/* Top 3 Things to Chase */}
-        <div className="rounded-2xl border border-black/10 bg-white p-5 shadow-sm">
-          <div className="flex items-center justify-between">
-            <h3 className="text-lg font-semibold">Top 3 Things to Chase</h3>
-            <button
-              onClick={onGoChase}
-              className="text-xs font-semibold text-[#C45C26] hover:underline"
-            >
-              View all →
-            </button>
-          </div>
-          <p className="mt-0.5 text-xs text-neutral-500">
-            Ranked by INR unlocked × urgency × recoverability
-          </p>
-          <div className="mt-4 space-y-3">
-            {data.top_actions.slice(0, 3).map((act) => (
-              <div
-                key={act.action_id}
-                className="rounded-xl border border-black/10 bg-[#F7F7F5] p-3.5"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <span className="inline-flex items-center rounded-md bg-[#1A1A1A] px-2 py-0.5 text-xs font-bold text-white">
-                    #{act.rank} · {act.action_type}
-                  </span>
-                  <span className="text-xs font-semibold text-[#C45C26] tabular-nums">
-                    +{fmtUnits(act.units_unlocked)} units
-                  </span>
-                </div>
-                <div className="mt-1.5 text-sm font-semibold text-[#1A1A1A]">{act.title}</div>
-                <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-600">
-                  <span>
-                    Owner: <strong className="text-[#1A1A1A]">{act.owner}</strong> ({act.owner_role})
-                  </span>
-                  <span className="font-semibold text-emerald-800 tabular-nums">
-                    {fmtInr(act.value_unlocked_inr)}
-                  </span>
-                </div>
-                <button
-                  onClick={() => onSendActionToSim(act)}
-                  className="mt-2 text-xs font-semibold text-[#C45C26] hover:underline"
-                >
-                  Test in What-If Simulator →
-                </button>
-              </div>
-            ))}
-            {data.top_actions.length === 0 && (
-              <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">
-                No open blockers detected for future builds in {data.month}.
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Reconciled Breakdown Table: Orders / Products / Days */}
-      <div className="rounded-2xl border border-black/10 bg-white p-5 shadow-sm">
+      {/* BELOW THE FOLD: Reconciled Breakdown (Orders / Products / Days) */}
+      <section aria-label="Readiness breakdown table" className="surface-card rounded-2xl p-5 shadow-sm">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             {(["orders", "products", "days"] as const).map((t) => (
               <button
                 key={t}
+                type="button"
                 onClick={() => setSubTab(t)}
-                className={`rounded-lg px-3.5 py-1.5 text-sm font-semibold capitalize transition ${
+                className="focus-ring min-h-[44px] rounded-xl px-3.5 py-2 text-sm font-semibold capitalize transition"
+                style={
                   subTab === t
-                    ? "bg-[#1A1A1A] text-white"
-                    : "bg-[#F0F0F0] text-neutral-700 hover:bg-neutral-200"
-                }`}
+                    ? { backgroundColor: "var(--bg-hero)", color: "var(--text-hero)" }
+                    : { backgroundColor: "var(--bg-surface-2)", color: "var(--text-ink)" }
+                }
               >
                 By {t} ({t === "orders" ? data.orders.length : t === "products" ? data.products.length : data.days.length})
               </button>
             ))}
           </div>
-          <div className="text-xs text-neutral-500 tabular-nums">
-            Reconciles 100% to {fmtUnits(m.expected_units)} / {fmtUnits(m.planned_units)} units
+          <div className="text-xs font-medium tabular-nums" style={{ color: "var(--text-muted)" }}>
+            Totals match month 100%: {fmtUnits(m.expected_units)} / {fmtUnits(m.planned_units)} units
           </div>
         </div>
 
-        <div className="overflow-x-auto">
+        {/* Mobile Stacked Cards */}
+        <div className="space-y-3 md:hidden">
+          {subTab === "orders" &&
+            data.orders.map((o) => (
+              <button
+                key={o.so_id}
+                type="button"
+                onClick={() => onDrillOrder(o.so_id)}
+                className="surface-subtle w-full rounded-xl border p-3.5 text-left space-y-1.5"
+                style={{ borderColor: "var(--border-hair)" }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono font-bold" style={{ color: "var(--accent-text)" }}>
+                    {o.so_id} · {o.customer_name}
+                  </span>
+                  <StatusBadge
+                    pct={o.metrics.expected_pct}
+                    blocker={o.primary_blocker}
+                    planned={o.metrics.planned_units}
+                    expected={o.metrics.expected_units}
+                  />
+                </div>
+                <div className="text-sm tabular-nums">
+                  Expected: <strong>{fmtUnits(o.metrics.expected_units)}</strong> / {fmtUnits(o.metrics.planned_units)} ·{" "}
+                  Risk: <strong>{o.metrics.has_unknown_price && o.metrics.value_at_risk_inr === null ? "Unknown" : fmtInr(o.metrics.value_at_risk_inr)}</strong>
+                </div>
+                <div className="text-xs" style={{ color: "var(--text-muted)" }}>
+                  {o.why_sentence}
+                </div>
+              </button>
+            ))}
+          {subTab === "products" &&
+            data.products.map((p) => (
+              <button
+                key={p.fg_code}
+                type="button"
+                onClick={() => onDrillProduct(p.fg_code)}
+                className="surface-subtle w-full rounded-xl border p-3.5 text-left space-y-1.5"
+                style={{ borderColor: "var(--border-hair)" }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono font-bold" style={{ color: "var(--accent-text)" }}>
+                    {p.fg_code}
+                  </span>
+                  <StatusBadge
+                    pct={p.metrics.expected_pct}
+                    blocker={p.primary_blocker}
+                    planned={p.metrics.planned_units}
+                    expected={p.metrics.expected_units}
+                  />
+                </div>
+                <div className="text-sm font-medium">{p.fg_name}</div>
+                <div className="text-sm tabular-nums">
+                  {fmtUnits(p.metrics.expected_units)} / {fmtUnits(p.metrics.planned_units)} · {fmtInr(p.metrics.value_at_risk_inr)} risk
+                </div>
+              </button>
+            ))}
+          {subTab === "days" &&
+            data.days.map((d) => (
+              <button
+                key={d.build_date}
+                type="button"
+                onClick={() => onDrillDay(d.build_date)}
+                className="surface-subtle w-full rounded-xl border p-3.5 text-left space-y-1.5"
+                style={{ borderColor: "var(--border-hair)" }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono font-bold" style={{ color: "var(--accent-text)" }}>
+                    {d.build_date}
+                  </span>
+                  <StatusBadge
+                    pct={d.metrics.expected_pct}
+                    blocker={d.primary_blocker}
+                    planned={d.metrics.planned_units}
+                    expected={d.metrics.expected_units}
+                  />
+                </div>
+                <div className="text-sm tabular-nums">
+                  {fmtUnits(d.metrics.expected_units)} / {fmtUnits(d.metrics.planned_units)} units ({d.is_past ? "Past" : "Forecast"})
+                </div>
+                <div className="text-xs" style={{ color: "var(--text-muted)" }}>
+                  {d.why_sentence}
+                </div>
+              </button>
+            ))}
+        </div>
+
+        {/* Desktop Table */}
+        <div className="hidden md:block overflow-x-auto">
           {subTab === "orders" && (
             <table className="w-full text-left text-sm">
-              <thead className="border-b border-black/10 text-xs uppercase text-neutral-500">
+              <thead className="border-b text-xs uppercase" style={{ borderColor: "var(--border-hair)", color: "var(--text-muted)" }}>
                 <tr>
                   <th className="py-2.5 pr-3">Order</th>
                   <th className="py-2.5 pr-3">Customer</th>
@@ -315,30 +515,41 @@ export function OverviewView({
                   <th className="py-2.5">Why</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-black/5">
+              <tbody className="divide-y" style={{ borderColor: "var(--border-hair)" }}>
                 {data.orders.map((o) => (
                   <tr
                     key={o.so_id}
                     onClick={() => onDrillOrder(o.so_id)}
-                    className="cursor-pointer hover:bg-[#F7F7F5]"
+                    className="cursor-pointer hover:opacity-90"
                   >
-                    <td className="py-2.5 pr-3 font-mono font-semibold text-[#C45C26]">{o.so_id}</td>
-                    <td className="py-2.5 pr-3">{o.customer_name}</td>
-                    <td className="py-2.5 pr-3 tabular-nums text-neutral-600">{o.due_date}</td>
-                    <td className="py-2.5 pr-3 text-right tabular-nums">{fmtUnits(o.metrics.planned_units)}</td>
-                    <td className="py-2.5 pr-3 text-right tabular-nums">{fmtUnits(o.metrics.can_build_today_units)}</td>
-                    <td className="py-2.5 pr-3 text-right font-semibold tabular-nums">
-                      {fmtUnits(o.metrics.expected_units)} ({fmtPct(o.metrics.expected_pct)})
+                    <td className="py-3 pr-3 font-mono font-semibold whitespace-nowrap" style={{ color: "var(--accent-text)" }}>
+                      {o.so_id}
                     </td>
-                    <td className="py-2.5 pr-3 text-right tabular-nums">
+                    <td className="py-3 pr-3">{o.customer_name}</td>
+                    <td className="py-3 pr-3 tabular-nums whitespace-nowrap" style={{ color: "var(--text-muted)" }}>
+                      {o.due_date}
+                    </td>
+                    <td className="py-3 pr-3 text-right tabular-nums whitespace-nowrap">{fmtUnits(o.metrics.planned_units)}</td>
+                    <td className="py-3 pr-3 text-right tabular-nums whitespace-nowrap">{fmtUnits(o.metrics.can_build_today_units)}</td>
+                    <td className="py-3 pr-3 text-right font-semibold tabular-nums whitespace-nowrap">
+                      {fmtUnits(o.metrics.expected_units)}
+                    </td>
+                    <td className="py-3 pr-3 text-right tabular-nums whitespace-nowrap">
                       {o.metrics.has_unknown_price && o.metrics.value_at_risk_inr === null
                         ? "Unknown"
                         : fmtInr(o.metrics.value_at_risk_inr)}
                     </td>
-                    <td className="py-2.5 pr-3">
-                      <StatusBadge pct={o.metrics.expected_pct} blocker={o.primary_blocker} />
+                    <td className="py-3 pr-3">
+                      <StatusBadge
+                        pct={o.metrics.expected_pct}
+                        blocker={o.primary_blocker}
+                        planned={o.metrics.planned_units}
+                        expected={o.metrics.expected_units}
+                      />
                     </td>
-                    <td className="py-2.5 text-xs text-neutral-600 max-w-md">{o.why_sentence}</td>
+                    <td className="py-3 text-sm max-w-md" style={{ color: "var(--text-muted)" }}>
+                      {o.why_sentence}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -347,7 +558,7 @@ export function OverviewView({
 
           {subTab === "products" && (
             <table className="w-full text-left text-sm">
-              <thead className="border-b border-black/10 text-xs uppercase text-neutral-500">
+              <thead className="border-b text-xs uppercase" style={{ borderColor: "var(--border-hair)", color: "var(--text-muted)" }}>
                 <tr>
                   <th className="py-2.5 pr-3">Product</th>
                   <th className="py-2.5 pr-3">Name</th>
@@ -359,25 +570,28 @@ export function OverviewView({
                   <th className="py-2.5">Why</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-black/5">
+              <tbody className="divide-y" style={{ borderColor: "var(--border-hair)" }}>
                 {data.products.map((p) => (
-                  <tr
-                    key={p.fg_code}
-                    onClick={() => onDrillProduct(p.fg_code)}
-                    className="cursor-pointer hover:bg-[#F7F7F5]"
-                  >
-                    <td className="py-2.5 pr-3 font-mono font-semibold text-[#C45C26]">{p.fg_code}</td>
-                    <td className="py-2.5 pr-3">{p.fg_name}</td>
-                    <td className="py-2.5 pr-3 text-xs">{p.bom_approved ? "Approved" : "Pending"}</td>
-                    <td className="py-2.5 pr-3 text-right tabular-nums">{fmtUnits(p.metrics.planned_units)}</td>
-                    <td className="py-2.5 pr-3 text-right font-semibold tabular-nums">
-                      {fmtUnits(p.metrics.expected_units)} ({fmtPct(p.metrics.expected_pct)})
+                  <tr key={p.fg_code} onClick={() => onDrillProduct(p.fg_code)} className="cursor-pointer hover:opacity-90">
+                    <td className="py-3 pr-3 font-mono font-semibold whitespace-nowrap" style={{ color: "var(--accent-text)" }}>
+                      {p.fg_code}
                     </td>
-                    <td className="py-2.5 pr-3 text-right tabular-nums">{fmtInr(p.metrics.value_at_risk_inr)}</td>
-                    <td className="py-2.5 pr-3">
-                      <StatusBadge pct={p.metrics.expected_pct} blocker={p.primary_blocker} />
+                    <td className="py-3 pr-3">{p.fg_name}</td>
+                    <td className="py-3 pr-3 text-xs">{p.bom_approved ? "Approved" : "Pending"}</td>
+                    <td className="py-3 pr-3 text-right tabular-nums whitespace-nowrap">{fmtUnits(p.metrics.planned_units)}</td>
+                    <td className="py-3 pr-3 text-right font-semibold tabular-nums whitespace-nowrap">{fmtUnits(p.metrics.expected_units)}</td>
+                    <td className="py-3 pr-3 text-right tabular-nums whitespace-nowrap">{fmtInr(p.metrics.value_at_risk_inr)}</td>
+                    <td className="py-3 pr-3">
+                      <StatusBadge
+                        pct={p.metrics.expected_pct}
+                        blocker={p.primary_blocker}
+                        planned={p.metrics.planned_units}
+                        expected={p.metrics.expected_units}
+                      />
                     </td>
-                    <td className="py-2.5 text-xs text-neutral-600 max-w-md">{p.why_sentence}</td>
+                    <td className="py-3 text-sm max-w-md" style={{ color: "var(--text-muted)" }}>
+                      {p.why_sentence}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -386,44 +600,47 @@ export function OverviewView({
 
           {subTab === "days" && (
             <table className="w-full text-left text-sm">
-              <thead className="border-b border-black/10 text-xs uppercase text-neutral-500">
+              <thead className="border-b text-xs uppercase" style={{ borderColor: "var(--border-hair)", color: "var(--text-muted)" }}>
                 <tr>
                   <th className="py-2.5 pr-3">Build Date</th>
                   <th className="py-2.5 pr-3">Period</th>
                   <th className="py-2.5 pr-3 text-right">Planned</th>
                   <th className="py-2.5 pr-3 text-right">Expected / Built</th>
-                  <th className="py-2.5 pr-3 text-right">Range</th>
+                  <th className="py-2.5 pr-3 text-right">Likely Range</th>
                   <th className="py-2.5 pr-3">Status</th>
                   <th className="py-2.5">Why</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-black/5">
+              <tbody className="divide-y" style={{ borderColor: "var(--border-hair)" }}>
                 {data.days.map((d) => (
-                  <tr
-                    key={d.build_date}
-                    onClick={() => onDrillDay(d.build_date)}
-                    className="cursor-pointer hover:bg-[#F7F7F5]"
-                  >
-                    <td className="py-2.5 pr-3 font-mono font-semibold text-[#C45C26]">{d.build_date}</td>
-                    <td className="py-2.5 pr-3 text-xs">{d.is_past ? "Past (Actual)" : "Future (Forecast)"}</td>
-                    <td className="py-2.5 pr-3 text-right tabular-nums">{fmtUnits(d.metrics.planned_units)}</td>
-                    <td className="py-2.5 pr-3 text-right font-semibold tabular-nums">
-                      {fmtUnits(d.metrics.expected_units)} ({fmtPct(d.metrics.expected_pct)})
+                  <tr key={d.build_date} onClick={() => onDrillDay(d.build_date)} className="cursor-pointer hover:opacity-90">
+                    <td className="py-3 pr-3 font-mono font-semibold whitespace-nowrap" style={{ color: "var(--accent-text)" }}>
+                      {d.build_date}
                     </td>
-                    <td className="py-2.5 pr-3 text-right text-xs tabular-nums">
+                    <td className="py-3 pr-3 text-xs">{d.is_past ? "Past (Actual)" : "Future (Forecast)"}</td>
+                    <td className="py-3 pr-3 text-right tabular-nums whitespace-nowrap">{fmtUnits(d.metrics.planned_units)}</td>
+                    <td className="py-3 pr-3 text-right font-semibold tabular-nums whitespace-nowrap">{fmtUnits(d.metrics.expected_units)}</td>
+                    <td className="py-3 pr-3 text-right text-xs tabular-nums whitespace-nowrap">
                       {fmtUnits(d.metrics.low_units)}–{fmtUnits(d.metrics.high_units)}
                     </td>
-                    <td className="py-2.5 pr-3">
-                      <StatusBadge pct={d.metrics.expected_pct} blocker={d.primary_blocker} />
+                    <td className="py-3 pr-3">
+                      <StatusBadge
+                        pct={d.metrics.expected_pct}
+                        blocker={d.primary_blocker}
+                        planned={d.metrics.planned_units}
+                        expected={d.metrics.expected_units}
+                      />
                     </td>
-                    <td className="py-2.5 text-xs text-neutral-600 max-w-md">{d.why_sentence}</td>
+                    <td className="py-3 text-sm max-w-md" style={{ color: "var(--text-muted)" }}>
+                      {d.why_sentence}
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           )}
         </div>
-      </div>
+      </section>
     </div>
   );
 }

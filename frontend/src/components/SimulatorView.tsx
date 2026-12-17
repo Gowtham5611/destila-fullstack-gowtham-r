@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
 import type { ChaseAction, DashboardResponse } from "../types/api";
-import { fmtInr, fmtPct, fmtUnits } from "../utils/format";
+import { fmtInr, fmtPct, fmtUnits, plainActionType } from "../utils/format";
+import { ErrorRetryCard, SkeletonCards } from "./QueryState";
 
 interface Props {
   asOf: string;
@@ -12,12 +14,13 @@ interface Props {
 }
 
 export function SimulatorView({ asOf, month, dashboard, presetAction, onClearPreset }: Props) {
-  const [poId, setPoId] = useState("");
+  const [poIds, setPoIds] = useState<string[]>([]);
+  const [poSearch, setPoSearch] = useState("");
   const [dateShift, setDateShift] = useState(0);
   const [markArrived, setMarkArrived] = useState(false);
   const [approvePo, setApprovePo] = useState(false);
   const [clearIqc, setClearIqc] = useState(false);
-  const [rejectQty, setRejectQty] = useState(0);
+  const [rejectPct, setRejectPct] = useState(0);
 
   const [bomFg, setBomFg] = useState("");
   const [vendorId, setVendorId] = useState("");
@@ -25,13 +28,60 @@ export function SimulatorView({ asOf, month, dashboard, presetAction, onClearPre
   const [stockRm, setStockRm] = useState("");
   const [stockQty, setStockQty] = useState(0);
 
-  const [vendors, setVendors] = useState<any[]>([]);
-  const [simResult, setSimResult] = useState<any>(null);
-  const [running, setRunning] = useState(false);
+  const [debouncedPayload, setDebouncedPayload] = useState<Record<string, any>>({
+    as_of: asOf,
+    month,
+  });
 
-  useEffect(() => {
-    api.getSuppliers(asOf).then((r) => setVendors(r.suppliers || []));
-  }, [asOf]);
+  const supQuery = useQuery({
+    queryKey: ["suppliers", asOf, month],
+    queryFn: () => api.getSuppliers(asOf, month),
+  });
+
+  const actionsQuery = useQuery({
+    queryKey: ["actions", asOf, month],
+    queryFn: () => api.getActions(asOf, month),
+  });
+
+  const vendors: any[] = supQuery.data?.suppliers || [];
+  const allActions: ChaseAction[] = actionsQuery.data?.actions || dashboard.top_actions;
+
+  // Searchable PO catalog derived from open actions
+  const poCatalog = useMemo(() => {
+    const map = new Map<string, { po_id: string; rm_code: string; vendor_id: string; vendor_name: string; action_type: string }>();
+    for (const a of allActions) {
+      if (a.po_id && !map.has(a.po_id)) {
+        map.set(a.po_id, {
+          po_id: a.po_id,
+          rm_code: a.rm_code || "",
+          vendor_id: a.vendor_id || "",
+          vendor_name: a.vendor_name || "",
+          action_type: a.action_type,
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [allActions]);
+
+  // Searchable RM catalog derived from actions
+  const rmCatalog = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const a of allActions) {
+      if (a.rm_code && !map.has(a.rm_code)) map.set(a.rm_code, a.rm_name || a.rm_code);
+    }
+    return Array.from(map.entries()).map(([code, name]) => ({ code, name }));
+  }, [allActions]);
+
+  const filteredPos = useMemo(() => {
+    const q = poSearch.trim().toLowerCase();
+    if (!q) return poCatalog;
+    return poCatalog.filter(
+      (p) =>
+        p.po_id.toLowerCase().includes(q) ||
+        p.rm_code.toLowerCase().includes(q) ||
+        p.vendor_name.toLowerCase().includes(q)
+    );
+  }, [poCatalog, poSearch]);
 
   // Apply preset action from Chase List or Overview
   useEffect(() => {
@@ -40,86 +90,236 @@ export function SimulatorView({ asOf, month, dashboard, presetAction, onClearPre
     setMarkArrived(false);
     setApprovePo(false);
     setClearIqc(false);
-    setRejectQty(0);
+    setRejectPct(0);
     setBomFg("");
+    setVendorId("");
+    setVendorMult(1.0);
+    setStockRm("");
+    setStockQty(0);
     if (presetAction.action_type === "Approve BOM") {
       setBomFg(presetAction.target_key);
-      setPoId("");
+      setPoIds([]);
     } else if (presetAction.po_id) {
-      setPoId(presetAction.po_id);
+      setPoIds([presetAction.po_id]);
       if (presetAction.action_type === "Approve PO") setApprovePo(true);
       if (presetAction.action_type === "Clear IQC") setClearIqc(true);
       if (presetAction.action_type === "Chase Vendor") setMarkArrived(true);
+    } else if (presetAction.rm_code) {
+      setStockRm(presetAction.rm_code);
+      setStockQty(Math.max(100, Math.round(presetAction.units_unlocked)));
     }
     onClearPreset();
   }, [presetAction, onClearPreset]);
 
-  const runSim = async (reset = false) => {
-    setRunning(true);
-    try {
+  // Build debounced simulation payload (250ms) so every control auto-runs smoothly
+  useEffect(() => {
+    const t = window.setTimeout(() => {
       const payload: Record<string, any> = { as_of: asOf, month };
-      if (!reset) {
-        if (poId.trim()) {
-          const p = poId.trim().toUpperCase();
-          if (approvePo) payload.approve_po_ids = [p];
-          if (clearIqc) payload.clear_iqc_po_ids = [p];
-          if (markArrived) payload.mark_po_arrived = [p];
-          if (dateShift !== 0) payload.po_date_shifts = { [p]: dateShift };
-          if (rejectQty > 0) payload.reject_po_qty = { [p]: rejectQty };
+      if (poIds.length > 0) {
+        if (approvePo) payload.approve_po_ids = poIds;
+        if (clearIqc) payload.clear_iqc_po_ids = poIds;
+        if (markArrived) payload.mark_po_arrived = poIds;
+        if (dateShift !== 0) {
+          payload.po_date_shifts = Object.fromEntries(poIds.map((id) => [id, dateShift]));
         }
-        if (bomFg) payload.approve_bom_fgs = [bomFg];
-        if (vendorId && vendorMult !== 1.0) payload.vendor_reliability_mult = { [vendorId]: vendorMult };
-        if (stockRm.trim() && stockQty > 0) payload.add_free_stock = { [stockRm.trim().toUpperCase()]: stockQty };
+        if (rejectPct > 0) {
+          payload.reject_po_qty = Object.fromEntries(poIds.map((id) => [id, rejectPct * 5]));
+        }
       }
-      const res = await api.simulate(payload);
-      setSimResult(res);
-    } finally {
-      setRunning(false);
+      if (bomFg) payload.approve_bom_fgs = [bomFg];
+      if (vendorId && vendorMult !== 1.0) payload.vendor_reliability_mult = { [vendorId]: vendorMult };
+      if (stockRm && stockQty > 0) payload.add_free_stock = { [stockRm]: stockQty };
+      setDebouncedPayload(payload);
+    }, 250);
+    return () => window.clearTimeout(t);
+  }, [asOf, month, poIds, approvePo, clearIqc, markArrived, dateShift, rejectPct, bomFg, vendorId, vendorMult, stockRm, stockQty]);
+
+  const simQuery = useQuery({
+    queryKey: ["simulate", debouncedPayload],
+    queryFn: () => api.simulate(debouncedPayload),
+  });
+
+  const resetAll = () => {
+    setPoIds([]);
+    setPoSearch("");
+    setDateShift(0);
+    setMarkArrived(false);
+    setApprovePo(false);
+    setClearIqc(false);
+    setRejectPct(0);
+    setBomFg("");
+    setVendorId("");
+    setVendorMult(1.0);
+    setStockRm("");
+    setStockQty(0);
+  };
+
+  // Preset scenario helpers
+  const applyLate5Days = () => {
+    const target = poIds[0] || poCatalog[0]?.po_id;
+    if (!target) return;
+    setPoIds([target]);
+    setDateShift(5);
+    setMarkArrived(false);
+  };
+
+  const applyApproveAllVendor = () => {
+    const targetVendor = vendorId || poCatalog.find((p) => p.action_type === "Approve PO")?.vendor_id || vendors[0]?.vendor_id;
+    if (!targetVendor) return;
+    setVendorId(targetVendor);
+    const vPos = poCatalog.filter((p) => p.vendor_id === targetVendor).map((p) => p.po_id);
+    if (vPos.length > 0) {
+      setPoIds(vPos);
+      setApprovePo(true);
+    } else {
+      setVendorMult(1.25);
     }
   };
 
-  useEffect(() => {
-    void runSim(false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [asOf, month]);
+  const applyReject10Pct = () => {
+    const target = poIds[0] || poCatalog[0]?.po_id;
+    if (!target) return;
+    setPoIds([target]);
+    setRejectPct(10);
+    setMarkArrived(false);
+  };
 
   const pendingFgs = dashboard.products.filter((p) => !p.bom_approved);
-  const candidatePos = Array.from(
-    new Set(dashboard.top_actions.map((a) => a.po_id).filter(Boolean))
-  ) as string[];
 
   return (
-    <div className="space-y-6">
-      <div className="rounded-2xl border border-black/10 bg-white p-5 shadow-sm">
-        <h2 className="text-xl font-semibold">What-If Readiness Simulator</h2>
-        <p className="text-sm text-neutral-600">
-          Test operational decisions before calling suppliers or moving schedules. A no-change run equals baseline identically.
-        </p>
+    <div className="space-y-5">
+      {/* Sticky Before vs After Comparison */}
+      <div className="surface-card sticky top-[62px] z-20 rounded-2xl p-4 shadow-sm">
+        {simQuery.isLoading && !simQuery.data ? (
+          <SkeletonCards count={3} />
+        ) : simQuery.isError ? (
+          <ErrorRetryCard error={simQuery.error} onRetry={() => void simQuery.refetch()} />
+        ) : simQuery.data ? (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 text-center items-center">
+            <div className="surface-subtle rounded-xl p-3">
+              <div className="text-xs font-semibold uppercase" style={{ color: "var(--text-muted)" }}>
+                Baseline ({month})
+              </div>
+              <div className="mt-0.5 text-2xl font-bold tabular-nums">
+                {fmtPct(simQuery.data.baseline.expected_pct)}
+              </div>
+              <div className="text-xs tabular-nums" style={{ color: "var(--text-muted)" }}>
+                {fmtUnits(simQuery.data.baseline.expected_units)} units · {fmtInr(simQuery.data.baseline.value_at_risk_inr)} risk
+              </div>
+            </div>
 
-        <div className="mt-5 grid grid-cols-1 gap-5 md:grid-cols-3">
-          {/* PO Controls */}
-          <div className="rounded-xl border border-black/10 bg-[#F7F7F5] p-4 space-y-3">
-            <div className="text-xs font-bold uppercase tracking-wider text-neutral-500">
+            <div className="rounded-xl border-2 p-3" style={{ borderColor: "var(--accent)", backgroundColor: "var(--accent-soft)" }}>
+              <div className="text-xs font-bold uppercase" style={{ color: "var(--accent-soft-ink)" }}>
+                Simulated {simQuery.isFetching ? "(updating…)" : ""}
+              </div>
+              <div className="mt-0.5 text-2xl font-bold tabular-nums" style={{ color: "var(--accent-text)" }}>
+                {fmtPct(simQuery.data.simulated.expected_pct)}
+              </div>
+              <div className="text-xs tabular-nums" style={{ color: "var(--accent-soft-ink)" }}>
+                {fmtUnits(simQuery.data.simulated.expected_units)} units · {fmtInr(simQuery.data.simulated.value_at_risk_inr)} risk
+              </div>
+            </div>
+
+            <div className="rounded-xl p-3" style={{ backgroundColor: "var(--bg-hero)", color: "var(--text-hero)" }}>
+              <div className="text-xs uppercase" style={{ color: "var(--text-hero-muted)" }}>Net Change</div>
+              <div className="mt-0.5 text-2xl font-bold tabular-nums">
+                {simQuery.data.delta_pct_points >= 0 ? "+" : ""}
+                {simQuery.data.delta_pct_points.toFixed(2)} pts
+              </div>
+              <div className="text-xs tabular-nums" style={{ color: "var(--text-hero-muted)" }}>
+                {simQuery.data.delta_units >= 0 ? "+" : ""}
+                {fmtUnits(simQuery.data.delta_units)} u ·{" "}
+                {simQuery.data.delta_value_at_risk_inr !== null
+                  ? `${simQuery.data.delta_value_at_risk_inr <= 0 ? "" : "+"}${fmtInr(simQuery.data.delta_value_at_risk_inr)} risk`
+                  : "Unknown risk"}
+              </div>
+            </div>
+          </div>
+        ) : null}
+      </div>
+
+      {/* Controls & Preset Scenarios */}
+      <div className="surface-card rounded-2xl p-5 shadow-sm space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-semibold">What-If Readiness Simulator</h1>
+            <p className="text-sm" style={{ color: "var(--text-muted)" }}>
+              Auto-runs as you adjust controls. A no-change run equals baseline identically.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={resetAll}
+            className="focus-ring min-h-[44px] rounded-xl border px-4 py-2 text-sm font-semibold"
+            style={{ borderColor: "var(--border-hair)" }}
+          >
+            Reset to Baseline
+          </button>
+        </div>
+
+        {/* Preset Scenario Buttons */}
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-bold uppercase tracking-wider mr-1" style={{ color: "var(--text-muted)" }}>
+            Presets:
+          </span>
+          <button
+            type="button"
+            onClick={applyLate5Days}
+            className="focus-ring surface-subtle min-h-[40px] rounded-xl border px-3 py-1.5 text-xs font-semibold"
+            style={{ borderColor: "var(--border-hair)" }}
+          >
+            Supplier delivers 5 days late
+          </button>
+          <button
+            type="button"
+            onClick={applyApproveAllVendor}
+            className="focus-ring surface-subtle min-h-[40px] rounded-xl border px-3 py-1.5 text-xs font-semibold"
+            style={{ borderColor: "var(--border-hair)" }}
+          >
+            Approve all pending POs for this vendor
+          </button>
+          <button
+            type="button"
+            onClick={applyReject10Pct}
+            className="focus-ring surface-subtle min-h-[40px] rounded-xl border px-3 py-1.5 text-xs font-semibold"
+            style={{ borderColor: "var(--border-hair)" }}
+          >
+            Quality rejects 10%
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
+          {/* 1. Searchable PO Picker */}
+          <div className="surface-subtle rounded-xl border p-4 space-y-3" style={{ borderColor: "var(--border-hair)" }}>
+            <div className="text-xs font-bold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
               1. Purchase Order Intervention
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">PO ID (e.g. PO-4785, PO-5427)</label>
+              <label className="block text-xs font-medium mb-1">Search PO / Part / Vendor</label>
               <input
-                value={poId}
-                onChange={(e) => setPoId(e.target.value)}
-                list="candidate-pos"
-                placeholder="Enter or pick PO ID"
-                className="w-full rounded-lg border border-black/15 bg-white px-3 py-1.5 text-sm font-mono"
+                value={poSearch}
+                onChange={(e) => setPoSearch(e.target.value)}
+                placeholder="Filter PO list..."
+                className="focus-ring surface-card w-full min-h-[40px] rounded-lg px-3 py-1.5 text-sm mb-1.5"
               />
-              <datalist id="candidate-pos">
-                {candidatePos.map((p) => (
-                  <option key={p} value={p} />
+              <select
+                aria-label="Select Purchase Order"
+                value={poIds[0] || ""}
+                onChange={(e) => setPoIds(e.target.value ? [e.target.value] : [])}
+                className="focus-ring surface-card w-full min-h-[44px] rounded-lg px-3 py-1.5 text-sm font-mono"
+              >
+                <option value="">-- Select PO ({filteredPos.length}) --</option>
+                {filteredPos.map((p) => (
+                  <option key={p.po_id} value={p.po_id}>
+                    {p.po_id} · {p.rm_code} · {p.vendor_name}
+                  </option>
                 ))}
-              </datalist>
+              </select>
             </div>
+
             <div>
               <label className="block text-xs font-medium mb-1">
-                Move promised date: <strong>{dateShift > 0 ? `+${dateShift}d later` : `${dateShift}d earlier`}</strong>
+                Move promised date: <strong>{dateShift > 0 ? `+${dateShift}d later` : `${dateShift}d`}</strong>
               </label>
               <input
                 type="range"
@@ -130,43 +330,50 @@ export function SimulatorView({ asOf, month, dashboard, presetAction, onClearPre
                 className="w-full accent-[#C45C26]"
               />
             </div>
-            <div className="space-y-1.5 text-sm">
-              <label className="flex items-center gap-2">
+
+            <div className="space-y-2 text-sm">
+              <label className="flex items-center gap-2 min-h-[32px]">
                 <input type="checkbox" checked={approvePo} onChange={(e) => setApprovePo(e.target.checked)} />
                 Approve draft PO
               </label>
-              <label className="flex items-center gap-2">
+              <label className="flex items-center gap-2 min-h-[32px]">
                 <input type="checkbox" checked={clearIqc} onChange={(e) => setClearIqc(e.target.checked)} />
-                Clear waiting IQC
+                Clear waiting quality check
               </label>
-              <label className="flex items-center gap-2">
+              <label className="flex items-center gap-2 min-h-[32px]">
                 <input type="checkbox" checked={markArrived} onChange={(e) => setMarkArrived(e.target.checked)} />
-                Mark PO arrived & QC passed today
+                Mark PO arrived &amp; quality passed today
               </label>
             </div>
+
             <div>
-              <label className="block text-xs font-medium mb-1">Simulate rejected units on PO</label>
+              <label className="block text-xs font-medium mb-1">
+                Quality reject severity: <strong>{rejectPct}%</strong>
+              </label>
               <input
-                type="number"
+                type="range"
                 min={0}
-                value={rejectQty}
-                onChange={(e) => setRejectQty(Number(e.target.value))}
-                className="w-full rounded-lg border border-black/15 bg-white px-3 py-1.5 text-sm tabular-nums"
+                max={50}
+                step={5}
+                value={rejectPct}
+                onChange={(e) => setRejectPct(Number(e.target.value))}
+                className="w-full accent-[#C45C26]"
               />
             </div>
           </div>
 
-          {/* Vendor & BOM */}
-          <div className="rounded-xl border border-black/10 bg-[#F7F7F5] p-4 space-y-3">
-            <div className="text-xs font-bold uppercase tracking-wider text-neutral-500">
-              2. Supplier Reliability & BOM Gate
+          {/* 2. Vendor & BOM */}
+          <div className="surface-subtle rounded-xl border p-4 space-y-3" style={{ borderColor: "var(--border-hair)" }}>
+            <div className="text-xs font-bold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
+              2. Supplier Reliability &amp; BOM Gate
             </div>
             <div>
               <label className="block text-xs font-medium mb-1">Approve Pending BOM</label>
               <select
+                aria-label="Approve Pending BOM"
                 value={bomFg}
                 onChange={(e) => setBomFg(e.target.value)}
-                className="w-full rounded-lg border border-black/15 bg-white px-3 py-1.5 text-sm"
+                className="focus-ring surface-card w-full min-h-[44px] rounded-lg px-3 py-1.5 text-sm"
               >
                 <option value="">None</option>
                 {pendingFgs.map((f) => (
@@ -179,9 +386,10 @@ export function SimulatorView({ asOf, month, dashboard, presetAction, onClearPre
             <div>
               <label className="block text-xs font-medium mb-1">Adjust Vendor Reliability</label>
               <select
+                aria-label="Adjust Vendor Reliability"
                 value={vendorId}
                 onChange={(e) => setVendorId(e.target.value)}
-                className="w-full rounded-lg border border-black/15 bg-white px-3 py-1.5 text-sm"
+                className="focus-ring surface-card w-full min-h-[44px] rounded-lg px-3 py-1.5 text-sm"
               >
                 <option value="">Select vendor</option>
                 {vendors.map((v) => (
@@ -207,129 +415,71 @@ export function SimulatorView({ asOf, month, dashboard, presetAction, onClearPre
             </div>
           </div>
 
-          {/* Emergency Free Stock */}
-          <div className="rounded-xl border border-black/10 bg-[#F7F7F5] p-4 space-y-3 flex flex-col justify-between">
-            <div className="space-y-3">
-              <div className="text-xs font-bold uppercase tracking-wider text-neutral-500">
-                3. Add Emergency / Alternate Stock
-              </div>
-              <div>
-                <label className="block text-xs font-medium mb-1">Raw Material Code (e.g. RM-IGN-0001)</label>
-                <input
-                  value={stockRm}
-                  onChange={(e) => setStockRm(e.target.value)}
-                  placeholder="RM-..."
-                  className="w-full rounded-lg border border-black/15 bg-white px-3 py-1.5 text-sm font-mono"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium mb-1">Extra Usable Free Stock Units</label>
-                <input
-                  type="number"
-                  min={0}
-                  value={stockQty}
-                  onChange={(e) => setStockQty(Number(e.target.value))}
-                  className="w-full rounded-lg border border-black/15 bg-white px-3 py-1.5 text-sm tabular-nums"
-                />
-              </div>
+          {/* 3. Searchable RM Stock */}
+          <div className="surface-subtle rounded-xl border p-4 space-y-3" style={{ borderColor: "var(--border-hair)" }}>
+            <div className="text-xs font-bold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
+              3. Add Emergency Free Stock
             </div>
-
-            <div className="flex gap-2 pt-2">
-              <button
-                onClick={() => void runSim(false)}
-                disabled={running}
-                className="flex-1 rounded-xl bg-[#C45C26] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#A84B1F] disabled:opacity-50"
+            <div>
+              <label className="block text-xs font-medium mb-1">Select Raw Material</label>
+              <select
+                aria-label="Select Raw Material"
+                value={stockRm}
+                onChange={(e) => setStockRm(e.target.value)}
+                className="focus-ring surface-card w-full min-h-[44px] rounded-lg px-3 py-1.5 text-sm font-mono"
               >
-                {running ? "Running..." : "Run What-If"}
-              </button>
-              <button
-                onClick={() => {
-                  setPoId("");
-                  setDateShift(0);
-                  setMarkArrived(false);
-                  setApprovePo(false);
-                  setClearIqc(false);
-                  setRejectQty(0);
-                  setBomFg("");
-                  setVendorId("");
-                  setVendorMult(1.0);
-                  setStockRm("");
-                  setStockQty(0);
-                  void runSim(true);
-                }}
-                className="rounded-xl border border-black/15 bg-white px-3.5 py-2.5 text-sm font-semibold hover:bg-neutral-100"
-              >
-                Reset
-              </button>
+                <option value="">None</option>
+                {rmCatalog.map((r) => (
+                  <option key={r.code} value={r.code}>
+                    {r.code} · {r.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Extra Usable Free Stock Units</label>
+              <input
+                type="number"
+                min={0}
+                value={stockQty}
+                onChange={(e) => setStockQty(Number(e.target.value))}
+                className="focus-ring surface-card w-full min-h-[44px] rounded-lg px-3 py-1.5 text-sm tabular-nums"
+              />
             </div>
           </div>
         </div>
       </div>
 
-      {/* Before vs After Comparison */}
-      {simResult && (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-          <div className="rounded-2xl border border-black/10 bg-white p-5 shadow-sm">
-            <h3 className="text-lg font-semibold mb-4">Before vs After Impact</h3>
-            <div className="grid grid-cols-3 gap-4 text-center">
-              <div className="rounded-xl bg-[#F7F7F5] p-3">
-                <div className="text-xs text-neutral-500">Baseline</div>
-                <div className="mt-1 text-2xl font-bold tabular-nums">
-                  {fmtPct(simResult.baseline.expected_pct)}
-                </div>
-                <div className="text-xs text-neutral-600 tabular-nums">
-                  {fmtUnits(simResult.baseline.expected_units)} u
-                </div>
-              </div>
-              <div className="rounded-xl border-2 border-[#C45C26] bg-[#F2DBCC]/35 p-3">
-                <div className="text-xs text-[#A84B1F] font-semibold">Simulated</div>
-                <div className="mt-1 text-2xl font-bold tabular-nums text-[#C45C26]">
-                  {fmtPct(simResult.simulated.expected_pct)}
-                </div>
-                <div className="text-xs text-neutral-700 tabular-nums">
-                  {fmtUnits(simResult.simulated.expected_units)} u
-                </div>
-              </div>
-              <div className="rounded-xl bg-[#1A1A1A] p-3 text-white">
-                <div className="text-xs text-neutral-300">Net Change</div>
-                <div className="mt-1 text-2xl font-bold tabular-nums">
-                  {simResult.delta_pct_points >= 0 ? "+" : ""}
-                  {simResult.delta_pct_points.toFixed(2)} pts
-                </div>
-                <div className="text-xs text-neutral-300 tabular-nums">
-                  {simResult.delta_units >= 0 ? "+" : ""}
-                  {fmtUnits(simResult.delta_units)} u · {fmtInr(simResult.delta_value_at_risk_inr)} risk
-                </div>
-              </div>
+      {/* Resolved & Updated Chase Actions */}
+      {simQuery.data && (
+        <div className="surface-card rounded-2xl p-5 shadow-sm space-y-3">
+          <h2 className="text-lg font-semibold">Updated Top Chase Actions</h2>
+          {simQuery.data.resolved_action_ids.length > 0 && (
+            <div
+              className="rounded-xl border p-3 text-sm"
+              style={{ backgroundColor: "var(--ok-bg)", borderColor: "var(--ok-border)", color: "var(--ok)" }}
+            >
+              <strong>Resolved {simQuery.data.resolved_action_ids.length} blocker(s):</strong>{" "}
+              {simQuery.data.resolved_action_ids.join(", ")}
             </div>
-
-            {simResult.resolved_action_ids.length > 0 && (
-              <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">
-                <strong>Resolved {simResult.resolved_action_ids.length} blocker(s):</strong>{" "}
-                {simResult.resolved_action_ids.join(", ")}
-              </div>
-            )}
-          </div>
-
-          <div className="rounded-2xl border border-black/10 bg-white p-5 shadow-sm">
-            <h3 className="text-lg font-semibold mb-3">Updated Top Chase Actions</h3>
-            <div className="space-y-2 max-h-64 overflow-y-auto">
-              {simResult.simulated_actions.slice(0, 6).map((a: ChaseAction) => (
-                <div
-                  key={a.action_id}
-                  className="flex items-center justify-between rounded-lg border border-black/10 px-3 py-2 text-sm"
-                >
-                  <div>
-                    <span className="font-mono font-bold mr-2">#{a.rank}</span>
-                    <span className="font-medium">{a.title}</span>
-                    <div className="text-xs text-neutral-500">Owner: {a.owner}</div>
-                  </div>
-                  <div className="text-right tabular-nums text-xs font-semibold text-[#C45C26]">
-                    +{fmtUnits(a.units_unlocked)} u
-                  </div>
+          )}
+          <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+            {simQuery.data.simulated_actions.slice(0, 6).map((a: ChaseAction) => (
+              <div
+                key={a.action_id}
+                className="surface-subtle rounded-xl border px-3.5 py-2.5 flex items-center justify-between text-sm"
+                style={{ borderColor: "var(--border-hair)" }}
+              >
+                <div>
+                  <span className="font-mono font-bold mr-2">#{a.rank}</span>
+                  <span className="font-medium">{plainActionType(a.action_type)}: {a.title}</span>
+                  <div className="text-xs" style={{ color: "var(--text-muted)" }}>Owner: {a.owner}</div>
                 </div>
-              ))}
-            </div>
+                <span className="font-bold tabular-nums shrink-0 ml-2" style={{ color: "var(--accent-text)" }}>
+                  +{fmtUnits(a.units_unlocked)} u
+                </span>
+              </div>
+            ))}
           </div>
         </div>
       )}

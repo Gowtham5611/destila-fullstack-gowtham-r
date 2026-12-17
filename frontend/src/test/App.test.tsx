@@ -1,12 +1,15 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import App from "../App";
+import { fmtInr, statusMeta } from "../utils/format";
 
 const mockDashboard = {
   as_of: "2026-12-15",
   month: "2026-12",
   available_months: ["2026-10", "2026-11", "2026-12", "2027-01"],
-  headline_sentence: "About 32% of 2026-12's plan (range 28–34%) can be built on time. Rs 1,545.2L of customer orders are at risk.",
+  headline_sentence:
+    "About 32% of 2026-12's plan (likely range 28–34%) can be built on time. This month's plan: Rs 15.45 Cr of customer orders at risk.",
   past_built_against_plan: 3470,
   past_planned_units: 10650,
   carryover_catchup_built: 2330,
@@ -43,7 +46,7 @@ const mockDashboard = {
   },
   confidence: {
     level: "Medium",
-    score_pct: 75,
+    score_pct: 82,
     snapshot_date: "2026-12-15",
     has_snapshot: true,
     unknown_price_lines: 4,
@@ -85,18 +88,73 @@ const mockDashboard = {
   ],
 };
 
-describe("App smoke test", () => {
-  it("renders headline readiness numbers and top chase item", async () => {
+function relativeLuminance(hex: string) {
+  const c = hex.replace("#", "");
+  const rgb = [0, 2, 4].map((i) => {
+    const v = parseInt(c.slice(i, i + 2), 16) / 255;
+    return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+}
+
+function contrastRatio(hex1: string, hex2: string) {
+  const l1 = relativeLuminance(hex1);
+  const l2 = relativeLuminance(hex2);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
+describe("Formatters, StatusBadge, Contrast & App Smoke Tests", () => {
+  it("formats INR consistently in Cr >= 1 Cr and L below", () => {
+    expect(fmtInr(112_600_000)).toBe("Rs 11.26 Cr");
+    expect(fmtInr(8_240_000)).toBe("Rs 82.4 L");
+    expect(fmtInr(null)).toBe("Unknown");
+  });
+
+  it("never marks a short row as Ready and includes % in badgeText", () => {
+    const shortHighPct = statusMeta(85, "Short on RM-XYZ", 100, 85);
+    expect(shortHighPct.label).not.toBe("Ready");
+    expect(shortHighPct.badgeText).toContain("85%");
+
+    const fullyReady = statusMeta(100, "Ready", 100, 100);
+    expect(fullyReady.label).toBe("Ready");
+    expect(fullyReady.badgeText).toBe("Ready · 100%");
+  });
+
+  it("meets WCAG AA (>= 4.5:1) contrast for both light and dark tokens", () => {
+    // Light theme tokens
+    expect(contrastRatio("#1a1a1a", "#ffffff")).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio("#525252", "#ffffff")).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio("#a34317", "#ffffff")).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio("#ffffff", "#b84f1e")).toBeGreaterThanOrEqual(4.5);
+    // Dark theme tokens
+    expect(contrastRatio("#f4f4f1", "#1a1c20")).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio("#b3b7c0", "#1a1c20")).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio("#ff9a66", "#1a1c20")).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("renders headline readiness numbers, top chase item, and theme toggle", async () => {
     globalThis.fetch = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => mockDashboard,
     } as any);
 
-    render(<App />);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <App />
+      </QueryClientProvider>
+    );
+
     await waitFor(() => {
       expect(screen.getByText(/About 32% of 2026-12's plan/i)).toBeInTheDocument();
     });
     expect(screen.getByText(/Manish Gupta/i)).toBeInTheDocument();
-    expect(screen.getByText(/Value Chain Inbox/i)).toBeInTheDocument();
+    expect(screen.getByText(/1\. Can build today/i)).toBeInTheDocument();
+    expect(screen.getByText(/2\. Expected by build date/i)).toBeInTheDocument();
+    expect(screen.getByText(/3\. Likely range/i)).toBeInTheDocument();
+
+    const themeBtn = screen.getAllByRole("button", { name: /Switch color theme/i })[0];
+    fireEvent.click(themeBtn);
+    expect(["light", "dark"]).toContain(document.documentElement.dataset.theme);
   });
 });

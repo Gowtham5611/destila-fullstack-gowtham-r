@@ -1,40 +1,70 @@
 import type { DashboardResponse, InboxResponse } from "../types/api";
 
 const BASE = "/api";
+const TIMEOUT_MS = 10_000;
 
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, init);
-  if (!res.ok) {
-    const txt = await res.text();
-    throw new Error(`API ${res.status}: ${txt}`);
+  const ctrl = new AbortController();
+  const timer = window.setTimeout(() => ctrl.abort(), TIMEOUT_MS);
+  try {
+    const res = await fetch(url, { ...init, signal: ctrl.signal });
+    if (!res.ok) {
+      const txt = await res.text();
+      throw new Error(`Request failed (${res.status}): ${txt}`);
+    }
+    return (await res.json()) as T;
+  } catch (err: any) {
+    if (err?.name === "AbortError") {
+      throw new Error("Request timed out after 10 seconds. Please retry.");
+    }
+    throw err;
+  } finally {
+    window.clearTimeout(timer);
   }
-  return res.json() as Promise<T>;
 }
 
 export const api = {
   getDashboard: (asOf: string, month: string) =>
-    fetchJson<DashboardResponse>(`${BASE}/dashboard?as_of=${encodeURIComponent(asOf)}&month=${encodeURIComponent(month)}`),
+    fetchJson<DashboardResponse>(
+      `${BASE}/dashboard?as_of=${encodeURIComponent(asOf)}&month=${encodeURIComponent(month)}`
+    ),
 
   getDayDetail: (asOf: string, month: string, day: string) =>
-    fetchJson<any>(`${BASE}/readiness/days?as_of=${encodeURIComponent(asOf)}&month=${encodeURIComponent(month)}&day=${encodeURIComponent(day)}`),
+    fetchJson<any>(
+      `${BASE}/readiness/days?as_of=${encodeURIComponent(asOf)}&month=${encodeURIComponent(month)}&day=${encodeURIComponent(day)}`
+    ),
 
   getOrderDetail: (asOf: string, month: string, soId: string) =>
-    fetchJson<any>(`${BASE}/orders/${encodeURIComponent(soId)}?as_of=${encodeURIComponent(asOf)}&month=${encodeURIComponent(month)}`),
+    fetchJson<any>(
+      `${BASE}/orders/${encodeURIComponent(soId)}?as_of=${encodeURIComponent(asOf)}&month=${encodeURIComponent(month)}`
+    ),
 
   getProductDetail: (asOf: string, month: string, fgCode: string) =>
-    fetchJson<any>(`${BASE}/products/${encodeURIComponent(fgCode)}?as_of=${encodeURIComponent(asOf)}&month=${encodeURIComponent(month)}`),
+    fetchJson<any>(
+      `${BASE}/products/${encodeURIComponent(fgCode)}?as_of=${encodeURIComponent(asOf)}&month=${encodeURIComponent(month)}`
+    ),
 
   getMaterialDetail: (asOf: string, month: string, rmCode: string) =>
-    fetchJson<any>(`${BASE}/materials/${encodeURIComponent(rmCode)}?as_of=${encodeURIComponent(asOf)}&month=${encodeURIComponent(month)}`),
+    fetchJson<any>(
+      `${BASE}/materials/${encodeURIComponent(rmCode)}?as_of=${encodeURIComponent(asOf)}&month=${encodeURIComponent(month)}`
+    ),
 
   getPoDetail: (asOf: string, month: string, poId: string) =>
-    fetchJson<any>(`${BASE}/purchase-orders/${encodeURIComponent(poId)}?as_of=${encodeURIComponent(asOf)}&month=${encodeURIComponent(month)}`),
+    fetchJson<any>(
+      `${BASE}/purchase-orders/${encodeURIComponent(poId)}?as_of=${encodeURIComponent(asOf)}&month=${encodeURIComponent(month)}`
+    ),
 
-  getSuppliers: (asOf: string) =>
-    fetchJson<any>(`${BASE}/suppliers?as_of=${encodeURIComponent(asOf)}`),
+  getSuppliers: (asOf: string, month?: string) =>
+    fetchJson<any>(
+      `${BASE}/suppliers?as_of=${encodeURIComponent(asOf)}${month ? `&month=${encodeURIComponent(month)}` : ""}`
+    ),
 
-  getActions: (asOf: string, month: string) =>
-    fetchJson<any>(`${BASE}/actions?as_of=${encodeURIComponent(asOf)}&month=${encodeURIComponent(month)}`),
+  getActions: (asOf: string, month: string, limit?: number, offset?: number) => {
+    const qs = new URLSearchParams({ as_of: asOf, month });
+    if (limit !== undefined) qs.set("limit", String(limit));
+    if (offset !== undefined) qs.set("offset", String(offset));
+    return fetchJson<any>(`${BASE}/actions?${qs.toString()}`);
+  },
 
   simulate: (payload: Record<string, any>) =>
     fetchJson<any>(`${BASE}/simulate`, {
@@ -52,5 +82,7 @@ export const api = {
   },
 
   getDataQuality: (asOf: string, month: string) =>
-    fetchJson<any>(`${BASE}/data-quality?as_of=${encodeURIComponent(asOf)}&month=${encodeURIComponent(month)}`),
+    fetchJson<any>(
+      `${BASE}/data-quality?as_of=${encodeURIComponent(asOf)}&month=${encodeURIComponent(month)}`
+    ),
 };

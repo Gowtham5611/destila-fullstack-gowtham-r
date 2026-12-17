@@ -1,3 +1,9 @@
+/**
+ * Single INR money formatter used across the entire app:
+ * - >= 1 Cr (10,000,000): "Rs X.XX Cr"
+ * - >= 1 L (100,000) and < 1 Cr: "Rs X.X L"
+ * - < 1 L: "Rs X,XXX" (Indian grouping)
+ */
 export function fmtInr(val: number | null | undefined): string {
   if (val === null || val === undefined || Number.isNaN(val)) return "Unknown";
   const abs = Math.abs(val);
@@ -17,18 +23,154 @@ export function fmtPct(val: number | null | undefined): string {
   return `${val.toFixed(1)}%`;
 }
 
-export function statusMeta(pct: number | null | undefined, blocker?: string) {
-  if (pct === null || pct === undefined) {
-    return { label: "Unknown", cls: "bg-slate-100 text-slate-800 border-slate-300" };
+export function plainActionType(actionType: string): string {
+  if (actionType === "Clear IQC") return "Clear quality check";
+  return actionType;
+}
+
+export interface StatusDisplay {
+  kind: "ready" | "partial" | "risk" | "blocked" | "unknown";
+  label: string;
+  badgeText: string;
+  icon: string;
+  style: {
+    color: string;
+    backgroundColor: string;
+    borderColor: string;
+  };
+}
+
+const SHORT_BLOCKER_PREFIXES = [
+  "Short on",
+  "PO ",
+  "Partly",
+  "In quality",
+  "Received",
+  "Missed",
+  "Material",
+];
+
+/**
+ * Single source of truth for status badges across all screens.
+ * Thresholds:
+ * - Unknown: pct is null/undefined
+ * - Blocked: BOM not approved, Cancelled SO in plan, or pct < 40%
+ * - Ready: pct >= 80% AND not short (expected >= planned - 0.5) AND blocker is Ready/Completed
+ * - Partial: pct >= 80% but still partially short (never falsely labeled Ready)
+ * - At Risk: 40% <= pct < 80%
+ */
+export function statusMeta(
+  pct: number | null | undefined,
+  blocker?: string,
+  plannedUnits?: number,
+  expectedUnits?: number
+): StatusDisplay {
+  if (pct === null || pct === undefined || Number.isNaN(pct)) {
+    return {
+      kind: "unknown",
+      label: "Unknown",
+      badgeText: "Unknown",
+      icon: "?",
+      style: {
+        color: "var(--text-muted)",
+        backgroundColor: "var(--bg-surface-2)",
+        borderColor: "var(--border-hair)",
+      },
+    };
   }
+
+  const pctStr = `${Math.round(pct)}%`;
+
   if (blocker === "BOM not approved" || blocker === "Cancelled SO in plan") {
-    return { label: "Blocked", cls: "bg-red-50 text-red-800 border-red-300" };
+    return {
+      kind: "blocked",
+      label: "Blocked",
+      badgeText: `Blocked · ${pctStr}`,
+      icon: "!",
+      style: {
+        color: "var(--danger)",
+        backgroundColor: "var(--danger-bg)",
+        borderColor: "var(--danger-border)",
+      },
+    };
   }
+
+  const hasShortBlocker =
+    !!blocker && SHORT_BLOCKER_PREFIXES.some((p) => blocker.startsWith(p));
+  const isActuallyShort =
+    plannedUnits !== undefined &&
+    expectedUnits !== undefined &&
+    expectedUnits < plannedUnits - 0.5;
+
+  if (pct >= 80 && !hasShortBlocker && !isActuallyShort) {
+    return {
+      kind: "ready",
+      label: "Ready",
+      badgeText: `Ready · ${pctStr}`,
+      icon: "✓",
+      style: {
+        color: "var(--ok)",
+        backgroundColor: "var(--ok-bg)",
+        borderColor: "var(--ok-border)",
+      },
+    };
+  }
+
   if (pct >= 80) {
-    return { label: "Ready", cls: "bg-emerald-50 text-emerald-800 border-emerald-300" };
+    return {
+      kind: "partial",
+      label: "Partial",
+      badgeText: `Partial · ${pctStr}`,
+      icon: "~",
+      style: {
+        color: "var(--warn)",
+        backgroundColor: "var(--warn-bg)",
+        borderColor: "var(--warn-border)",
+      },
+    };
   }
+
   if (pct >= 40) {
-    return { label: "At Risk", cls: "bg-amber-50 text-amber-900 border-amber-300" };
+    return {
+      kind: "risk",
+      label: "At Risk",
+      badgeText: `At Risk · ${pctStr}`,
+      icon: "!",
+      style: {
+        color: "var(--warn)",
+        backgroundColor: "var(--warn-bg)",
+        borderColor: "var(--warn-border)",
+      },
+    };
   }
-  return { label: "Short / Blocked", cls: "bg-red-50 text-red-800 border-red-300" };
+
+  return {
+    kind: "blocked",
+    label: "Short",
+    badgeText: `Short · ${pctStr}`,
+    icon: "×",
+    style: {
+      color: "var(--danger)",
+      backgroundColor: "var(--danger-bg)",
+      borderColor: "var(--danger-border)",
+    },
+  };
+}
+
+export function downloadCsv(filename: string, headers: string[], rows: Array<Array<string | number | null | undefined>>) {
+  const esc = (v: string | number | null | undefined) => {
+    const s = v === null || v === undefined ? "" : String(v);
+    return s.includes(",") || s.includes('"') || s.includes("\n")
+      ? `"${s.replace(/"/g, '""')}"`
+      : s;
+  };
+  const lines = [headers.map(esc).join(",")];
+  for (const r of rows) lines.push(r.map(esc).join(","));
+  const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
 }
