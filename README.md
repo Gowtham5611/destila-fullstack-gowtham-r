@@ -205,9 +205,9 @@ All numbers below are directly measured and recorded in [docs/RELEASE_CHECK.md](
 ## Connect
 
 - **GitHub**: https://github.com/Gowtham5611
-- **Email**: gowthamt.ai23@bmsce.ac.in
-- **LinkedIn**: *(Add your LinkedIn profile URL)*
-- **Portfolio**: *(Add your portfolio URL)*
+- **Email**: gowthamr.ai23@bmsce.ac.in
+- **USN**: 1BM23AI071
+
 
 ---
 
