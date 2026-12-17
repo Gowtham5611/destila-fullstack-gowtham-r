@@ -110,3 +110,18 @@ npm run lint && npm run typecheck && npm test && npm run build: 0 errors, 4/4 vi
 PLAYWRIGHT SMOKE & RESPONSIVE MATRIX PASSED (deviceScaleFactor=1, body >= 16px, table th/td >= 14px, 0 horizontal overflow, 0 console/HTTP errors)
 submission_template/07_screenshots: 01_overview.png, 02_chase_list.png, 03_drilldown.png, 04_value_chain_inbox.png, 05_backtest.png, 06_overview_dark.png, 07_mobile_overview_dark.png, 08_mobile_inbox_light.png
 ```
+
+## PART G — Final Verification Summary
+
+| Item | Command | Result | Pass/Fail |
+|---|---|---|---|
+| Backend linter | `python -m ruff check --config backend/pyproject.toml backend/app backend/tests` | `All checks passed!` (`0` errors) | PASS |
+| Backend test suite | `PYTHONPATH=backend python -m pytest backend/tests/ -v` | `32 passed in 75.68s` (`0` failed, `0` skipped) | PASS |
+| Frontend linter | `cd frontend && npm run lint` | `eslint src`: `0` errors | PASS |
+| Frontend typecheck | `cd frontend && npm run typecheck` | `tsc --noEmit`: `0` errors | PASS |
+| Frontend unit tests | `cd frontend && npm test` | `4 passed` (`src/test/App.test.tsx`, `1` file) | PASS |
+| Frontend prod build | `cd frontend && npm run build` | `vite build`: built cleanly in `18.10s` (`0` errors) | PASS |
+| Playwright E2E + responsive matrix | `node frontend/e2e/smoke.mjs` (`deviceScaleFactor=1`, `390/768/1366/1920`, light/dark/system) | `PLAYWRIGHT SMOKE & RESPONSIVE MATRIX PASSED` (`0` overflow, body `>=16px`, table `>=14px`, `0` errors) | PASS |
+| 100-VU local load test | `python scripts/load_test.py --host http://127.0.0.1:18001 --users 100 --duration 20 --procs 4` | `2,929` reqs, `130.8 RPS`, p50 `313.3 ms`, p95 `765.6 ms`, `0.0%` errors | PASS |
+| Clean-copy Docker Compose + 100-VU test | `docker compose up -d --build` + `load_test.py --host http://127.0.0.1:8080` | `93.29s` cold ready (`8080` only); `4,016` reqs, `186.0 RPS`, p50 `101.5 ms`, p95 `514.6 ms`, `0.0%` errors | PASS |
+| Code archive (`08_code.zip`) & git hygiene | `git archive --format=zip HEAD` + `git ls-files` audit | Verified clean (`0` `data/`, `.env`, `.cache/`, `node_modules/`, `>5MB` blobs) | PASS |

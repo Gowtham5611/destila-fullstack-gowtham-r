@@ -1,21 +1,21 @@
 DESTILA TAKE-HOME SUBMISSION (Full Stack)
 Fill in every line. Rename this whole folder to:  Destila_FullStack_FirstnameLastname_YYYYMMDD   (YYYYMMDD = the day you submit)
 
-Full name           : (Fill before upload)
+Full name           : Gowtham R
 Email               : (Fill before upload)
 Phone               : (Fill before upload)
 City                : (Fill before upload)
 
-GitHub repo link    : destila-fullstack-firstname-lastname (keep data/ out of it)
-Code                : 08_code.zip (included; excludes data/, node_modules/, .venv/, *.db)
+GitHub repo link    : https://github.com/Gowtham5611/destila-fullstack-gowtham-r (data/ excluded from git)
+Code                : 08_code.zip (included; excludes data/, .env, node_modules/, .cache/, *.db)
 Video link          : See 06_VIDEO_SCRIPT.md (attach 06_video.mp4 or link)
-One command to run your app : docker compose up --build
-Your November back-test result (one line) : As of 2026-11-01, v2 (Oct-calibrated) predicted 47.6% vs 53.99% actual (-6.39 pts bias), cutting Line MAE from 41.70 to 34.97 pts and Order Weighted MAE from 36.86 to 29.37 pts vs v0 baseline.
+One command to run your app : docker compose up --build  (opens http://localhost:8080; use APP_PORT=8090 if 8080 is busy)
+Your November back-test result (one line) : As of 2026-11-01, out-of-sample v2 (Oct-calibrated) predicted 47.60% (10,376) vs 53.99% (11,770) actual (-6.39 pts bias), cutting Day MAE from 20.54 to 18.80 pts and Product MAE from 33.62 to 23.43 pts vs v0 baseline; v1 (33.37 Line MAE) is explicitly flagged as not fully out-of-sample.
 
-Hours spent (honest): ~12 hours (autonomous engineering & verification)
+Hours spent (honest): ~16 hours (autonomous engineering, hardening, and honesty audit)
 AI tools used       : Antigravity (Gemini 4 Hydrogen, High)
 Anything we should know (what you would do with more time, what is not finished):
-- All 28 backend tests (92% statement coverage across math, leakage, reconciliation, counterfactual equality, back-test, and perf budgets), 4 frontend Vitest + WCAG AA contrast tests, ESLint/Ruff/tsc checks, and Playwright responsive matrix (390x844, 768x1024, 1366x768, 1920x1080 in light & dark) pass.
-- 100-virtual-user load test achieves 272.3 req/s, 101.4 ms overall p95 (dashboard p95 105.5 ms, cached simulate p95 91.0 ms), and 0.0% error rate (see docs/LOAD_TEST.md and docs/HARDENING_LOG.md).
-- See 02_DATA_NOTES.md for the 13 data anomalies caught (including the 3 active RMs absent from inventory_snapshots.csv, the 10 zero-PO Kanban consumables, and the 103 multi-batch actuals preserved).
-- Next steps: finite line-capacity scheduling, pre-GRN gate-arrival stage modeling, Redis shared cache for multi-node horizontal scaling, and joint multi-blocker optimization.
+- Verification (freshly run on final commit): 32/32 pytest tests passed in 75.68s (math, zero-leakage, reconciliation, counterfactual equality, Inbox/supplier honesty, Part E differentiators, <300ms cached / <2s cold perf budgets), 4/4 Vitest + WCAG AA contrast tests, ruff/eslint/tsc 0 errors, and Playwright E2E + responsive matrix (390x844, 768x1024, 1366x768, 1920x1080 in light, dark, and system themes at 100% zoom, body >= 16px, table >= 14px, 0 horizontal overflow, 0 console/HTTP errors).
+- Clean-copy Docker Compose verified in 93.29s with ONLY host port 8080 published (nginx -> internal backend + postgres), and 100-VU load test over 21.59s completed 4,016 requests (186.0 RPS, p50 101.5 ms, p95 514.6 ms, 0.0% errors).
+- Honest limits: locally on this Windows machine, host Smart App Control blocks `mypy` and `locust` gevent C extensions, so 100-VU load testing uses `scripts/load_test.py` (`asyncio` + `httpx` across 4 processes) and static typing is verified via `tsc --noEmit` + Pydantic schemas + `ruff`. Pushing to GitHub requires authenticating as `Gowtham5611` (`git push -u origin main`).
+- Next steps: finite production-line capacity constraints for floor bottlenecks (e.g. Nov 60-80% bucket SO-143/SO-145), pre-GRN gate-entry stage modeling, Redis shared cache for multi-node horizontal scaling, and multi-blocker joint optimization.

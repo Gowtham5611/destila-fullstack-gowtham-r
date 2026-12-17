@@ -41,8 +41,12 @@ For each plan line $L = (\text{plan\_line\_id}, \text{build\_date}, \text{so\_id
 | `kanban_weekly_replenishment` | `0 POs` & $\ge 1{,}000$ free stock | 10 C-class consumables (screws, labels, tape, manuals, etc.) have 0 POs and 20k–60k weekly VMI snapshots | Today (`can_build_today`) obeys physical snapshot cap; future weeks refresh to baseline bin per ISO week |
 | `snapshot_ledger_fallback` | `rm not in snap_rms` | 3 active RMs (`RM-BKP-60`, `RM-ICH-0001`, `RM-MTB-75`) are missing from all snapshots | Uses audited `QC-passed receipts - actual builds` before `as_of`, visibly flagged in Data Trust Center |
 | `prob_calibration_gamma` | `1.0` (v1) / `0.85` (v2) | Adjusts tail sharpness out-of-sample across multi-part min-bottleneck aggregation | Fitted strictly on prior completed month(s) (Oct for Nov; Oct+Nov for Dec) |
-| `mc_runs` / `mc_seed` | `500` / `42` | Reproducible P10–P90 portfolio range with same-PO truck correlation (vectorized in NumPy) | Shared PO-level draw per trial across all lines sharing a `po_id` |
+| `mc_runs` / `mc_seed` | `500` / `42` | Reproducible P10–P90 portfolio range with same-PO truck correlation (vectorized in NumPy) | Shared PO-level draw per trial across all lines sharing a `po_id` (verified equal across repeated calls) |
+| `safe_to_promise_threshold` | `0.90` (`90%`, horizon `0..90d`) | Reports earliest date each sales order reaches `>=90%` probability of 100% parts availability | Uses independent seeded Bernoulli IQC clearance mask (`mc_seed + 101`) per PO trial across days `0..90` |
+| `allocation_policy` | `earliest_due_date` (compare `highest_value_first`) | Deterministic free-stock sharing rule with zero double-counting | Compares readiness & INR risk under `earliest_due_date` vs `highest_value_first` via `/api/allocation-compare` |
 | `chase_ranking_score` | $\text{INR}_{\text{unlocked}} \times \text{urgency} \times \text{recoverability}$ | Prioritizes fast, high-value, near-term blockers over slow or low-impact issues | Incremental counterfactual delta on affected lines/parts (verified equal to full re-run in `test_counterfactual_incremental_equals_full_rerun`); recoverability: Clear IQC `0.95`, Approve PO `0.90`, Approve BOM `0.85`, Chase Vendor `0.70`, Raise PO `0.50` |
+
+*Cache & engine parameter version: `PARAMS_VERSION = "v2.3"`.*
 
 ---
 

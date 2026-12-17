@@ -1,0 +1,134 @@
+{
+  "host": "http://127.0.0.1:18001",
+  "virtual_users": 100,
+  "client_processes": 4,
+  "duration_s": 22.39,
+  "total_requests": 2929,
+  "rps": 130.8,
+  "total_errors": 0,
+  "error_rate_pct": 0.0,
+  "overall_p50_ms": 313.3,
+  "overall_p95_ms": 765.6,
+  "endpoints": [
+    {
+      "endpoint": "GET /api/actions",
+      "count": 349,
+      "errors": 0,
+      "error_pct": 0.0,
+      "p50_ms": 309.2,
+      "p95_ms": 748.8,
+      "p99_ms": 1085.8,
+      "max_ms": 2306.0
+    },
+    {
+      "endpoint": "GET /api/backtest",
+      "count": 154,
+      "errors": 0,
+      "error_pct": 0.0,
+      "p50_ms": 324.1,
+      "p95_ms": 967.4,
+      "p99_ms": 1516.7,
+      "max_ms": 2010.1
+    },
+    {
+      "endpoint": "GET /api/dashboard (cached)",
+      "count": 783,
+      "errors": 0,
+      "error_pct": 0.0,
+      "p50_ms": 307.7,
+      "p95_ms": 746.8,
+      "p99_ms": 1073.7,
+      "max_ms": 2438.6
+    },
+    {
+      "endpoint": "GET /api/data-quality",
+      "count": 164,
+      "errors": 0,
+      "error_pct": 0.0,
+      "p50_ms": 325.6,
+      "p95_ms": 769.0,
+      "p99_ms": 1004.2,
+      "max_ms": 2109.9
+    },
+    {
+      "endpoint": "GET /api/inbox",
+      "count": 201,
+      "errors": 0,
+      "error_pct": 0.0,
+      "p50_ms": 322.6,
+      "p95_ms": 650.7,
+      "p99_ms": 919.5,
+      "max_ms": 991.4
+    },
+    {
+      "endpoint": "GET /api/inbox (filtered)",
+      "count": 186,
+      "errors": 0,
+      "error_pct": 0.0,
+      "p50_ms": 304.3,
+      "p95_ms": 668.9,
+      "p99_ms": 882.0,
+      "max_ms": 899.2
+    },
+    {
+      "endpoint": "GET /api/orders",
+      "count": 189,
+      "errors": 0,
+      "error_pct": 0.0,
+      "p50_ms": 298.0,
+      "p95_ms": 733.3,
+      "p99_ms": 986.6,
+      "max_ms": 1156.9
+    },
+    {
+      "endpoint": "GET /api/orders/{id}",
+      "count": 190,
+      "errors": 0,
+      "error_pct": 0.0,
+      "p50_ms": 321.6,
+      "p95_ms": 814.8,
+      "p99_ms": 1191.3,
+      "max_ms": 1457.7
+    },
+    {
+      "endpoint": "GET /api/products/{code}",
+      "count": 163,
+      "errors": 0,
+      "error_pct": 0.0,
+      "p50_ms": 328.9,
+      "p95_ms": 764.5,
+      "p99_ms": 1173.8,
+      "max_ms": 1807.0
+    },
+    {
+      "endpoint": "GET /api/readiness/days",
+      "count": 165,
+      "errors": 0,
+      "error_pct": 0.0,
+      "p50_ms": 338.5,
+      "p95_ms": 726.0,
+      "p99_ms": 1006.5,
+      "max_ms": 1007.9
+    },
+    {
+      "endpoint": "GET /api/suppliers",
+      "count": 201,
+      "errors": 0,
+      "error_pct": 0.0,
+      "p50_ms": 303.0,
+      "p95_ms": 768.0,
+      "p99_ms": 1267.8,
+      "max_ms": 1965.6
+    },
+    {
+      "endpoint": "POST /api/simulate",
+      "count": 184,
+      "errors": 0,
+      "error_pct": 0.0,
+      "p50_ms": 296.4,
+      "p95_ms": 747.0,
+      "p99_ms": 1139.2,
+      "max_ms": 1611.2
+    }
+  ]
+}
