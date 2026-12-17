@@ -217,6 +217,9 @@ export interface InboxResponse {
   counts_by_severity: Record<string, number>;
   value_at_risk_by_owner: Record<string, number>;
   value_at_risk_by_customer: Record<string, number>;
+  unique_value_at_risk_inr?: number;
+  december_unique_value_at_risk_inr?: number;
+  raw_row_sum_inr?: number;
   reconciliation: {
     inbox_total: number;
     inbox_unique_keys: number;

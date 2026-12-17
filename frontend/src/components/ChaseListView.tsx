@@ -96,7 +96,7 @@ export function ChaseListView({ asOf, month, onSendToSim, onInspectOrder, onInsp
           <div>
             <h1 className="text-xl font-semibold">What to chase first ({month})</h1>
             <p className="text-sm" style={{ color: "var(--text-muted)" }}>
-              Each action is tested by fixing that single blocker in the engine. Ranked by unlocked INR × urgency × likelihood of recovery.
+              Each action is tested by fixing that single blocker immediately (full outstanding qty clears quality check today), ranked by unlocked INR &times; urgency &times; likelihood of recovery. What-If differs when simulating custom date shifts, partial rejects, or joint PO changes.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 no-print">

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
 import type { ChaseAction, DashboardResponse } from "../types/api";
-import { fmtInr, fmtPct, fmtUnits, plainActionType } from "../utils/format";
+import { fmtActionId, fmtInr, fmtPct, fmtUnits, plainActionType } from "../utils/format";
 import { ErrorRetryCard, SkeletonCards } from "./QueryState";
 
 interface Props {
@@ -229,7 +229,7 @@ export function SimulatorView({ asOf, month, dashboard, presetAction, onClearPre
           <div>
             <h1 className="text-xl font-semibold">What-If Readiness Simulator</h1>
             <p className="text-sm" style={{ color: "var(--text-muted)" }}>
-              Auto-runs as you adjust controls. A no-change run equals baseline identically.
+              Auto-runs as you adjust controls (with 500-draw uncertainty range). Chase List ranks single blockers under immediate clearing; What-If applies your exact date shifts, rejects, and combined changes. No-change run equals baseline identically.
             </p>
           </div>
           <button
@@ -445,7 +445,7 @@ export function SimulatorView({ asOf, month, dashboard, presetAction, onClearPre
               style={{ backgroundColor: "var(--ok-bg)", borderColor: "var(--ok-border)", color: "var(--ok)" }}
             >
               <strong>Resolved {simQuery.data.resolved_action_ids.length} blocker(s):</strong>{" "}
-              {simQuery.data.resolved_action_ids.join(", ")}
+              {simQuery.data.resolved_action_ids.map(fmtActionId).join(", ")}
             </div>
           )}
           <div className="grid grid-cols-1 gap-2 md:grid-cols-2">

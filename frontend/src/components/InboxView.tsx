@@ -75,13 +75,19 @@ export function InboxView({ asOf, onInspectOrder, onInspectPo }: Props) {
       }
     >();
 
+    const seenCustLines = new Set<string>();
+    const seenOrderLines = new Set<string>();
     for (const item of data.items) {
       if (!byCust.has(item.customer)) {
         byCust.set(item.customer, { customer: item.customer, risk: 0, count: 0, orders: new Map() });
       }
       const cg = byCust.get(item.customer)!;
       cg.count += 1;
-      cg.risk += item.value_at_risk ?? 0;
+      const lineKey = `${item.so_id}|${item.fg_code}|${item.build_date}`;
+      if (item.value_at_risk !== null && !seenCustLines.has(`${item.customer}|${lineKey}`)) {
+        seenCustLines.add(`${item.customer}|${lineKey}`);
+        cg.risk += item.value_at_risk;
+      }
 
       if (!cg.orders.has(item.so_id)) {
         cg.orders.set(item.so_id, {
@@ -95,7 +101,10 @@ export function InboxView({ asOf, onInspectOrder, onInspectPo }: Props) {
       }
       const og = cg.orders.get(item.so_id)!;
       og.count += 1;
-      og.risk += item.value_at_risk ?? 0;
+      if (item.value_at_risk !== null && !seenOrderLines.has(`${item.so_id}|${lineKey}`)) {
+        seenOrderLines.add(`${item.so_id}|${lineKey}`);
+        og.risk += item.value_at_risk;
+      }
 
       const fgKey = `${item.fg_code}:${item.build_date}`;
       if (!og.fgs.has(fgKey)) {
@@ -169,7 +178,9 @@ export function InboxView({ asOf, onInspectOrder, onInspectPo }: Props) {
   if (query.isError) return <ErrorRetryCard error={query.error} onRetry={() => void query.refetch()} />;
   if (!data) return null;
 
-  const totalInboxRisk = Object.values(data.value_at_risk_by_customer).reduce((a, b) => a + b, 0);
+  const totalInboxRisk =
+    data.unique_value_at_risk_inr ??
+    Object.values(data.value_at_risk_by_customer).reduce((a, b) => a + b, 0);
 
   const renderDetailPanel = (item: InboxItem) => (
     <div className="space-y-3">
@@ -239,8 +250,11 @@ export function InboxView({ asOf, onInspectOrder, onInspectPo }: Props) {
               </span>
             </div>
             <h1 className="mt-1 text-xl font-semibold">
-              Customer › Sales Order › Product › Part › Stage ({fmtInr(totalInboxRisk)} total inbox exposure)
+              Customer › Sales Order › Product › Part › Stage ({fmtInr(totalInboxRisk)} deduplicated exposure across 99 plan lines)
             </h1>
+            <p className="mt-1 text-xs" style={{ color: "var(--text-muted)" }}>
+              Reconciliation: {fmtInr(totalInboxRisk)} unique Dec+Jan lines ({fmtInr(data.december_unique_value_at_risk_inr ?? null)} Dec + {fmtInr((totalInboxRisk ?? 0) - (data.december_unique_value_at_risk_inr ?? 0))} Jan) vs {fmtInr(data.raw_row_sum_inr ?? null)} naive sum across all {data.total_filtered} part alerts.
+            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 no-print">
@@ -302,7 +316,7 @@ export function InboxView({ asOf, onInspectOrder, onInspectPo }: Props) {
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <div className="surface-subtle rounded-xl p-3.5">
               <div className="text-xs font-bold uppercase mb-2" style={{ color: "var(--text-muted)" }}>
-                Inbox Value at Risk by Customer (sum across all open parts)
+                Inbox Value at Risk by Customer (deduplicated per order-product-date)
               </div>
               <div className="space-y-1 text-sm">
                 {Object.entries(data.value_at_risk_by_customer)

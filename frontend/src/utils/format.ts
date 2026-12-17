@@ -28,6 +28,20 @@ export function plainActionType(actionType: string): string {
   return actionType;
 }
 
+export function fmtActionId(actionId: string): string {
+  const [kind, ...rest] = actionId.split(":");
+  const key = rest.join(":");
+  const labels: Record<string, string> = {
+    CHASE_VENDOR: "Chase supplier",
+    APPROVE_PO: "Approve PO",
+    CLEAR_IQC: "Clear quality check",
+    APPROVE_BOM: "Approve BOM",
+    RAISE_PO: "Raise PO",
+  };
+  const label = labels[kind] ?? kind.replaceAll("_", " ").toLowerCase();
+  return key ? `${label} · ${key}` : label;
+}
+
 export interface StatusDisplay {
   kind: "ready" | "partial" | "risk" | "blocked" | "unknown";
   label: string;

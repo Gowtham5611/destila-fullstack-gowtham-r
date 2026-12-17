@@ -21,9 +21,11 @@ class VendorStats:
     mean_delay: float | None
     median_delay: float | None
     p90_delay: float | None
-    on_time_rate: float | None  # fraction delay <= 0
+    on_time_rate: float | None  # fraction usable_date <= promised_date
+    received_on_time_rate: float | None  # fraction grn_date <= promised_date
     qty_checked: float
     qty_passed: float
+    raw_pass_rate: float | None
     shrunk_pass_rate: float
 
 
@@ -39,6 +41,8 @@ class SupplierModel:
     iqc_lags_arr: np.ndarray
     global_pass_rate: float
     lane_p75: dict[str, float]
+    lane_median_delay: dict[str, float] = field(default_factory=dict)
+    lane_pass_rate: dict[str, float] = field(default_factory=dict)
     _po_prob_cache: dict[tuple, float] = field(default_factory=dict, repr=False)
     _iqc_prob_cache: dict[tuple[date, date], float] = field(default_factory=dict, repr=False)
 
@@ -239,16 +243,16 @@ class SupplierModel:
 def build_supplier_model(data: EngineData, params: ScoreParameters) -> SupplierModel:
     pol_by_id = {pl.po_line_id: pl for pl in data.purchase_order_lines}
     v_delays: dict[str, list[int]] = defaultdict(list)
+    v_grn_delays: dict[str, list[int]] = defaultdict(list)
     l_delays: dict[str, list[int]] = defaultdict(list)
     g_delays: list[int] = []
     iqc_lags: list[int] = []
     v_checked: dict[str, float] = defaultdict(float)
     v_passed: dict[str, float] = defaultdict(float)
+    l_checked: dict[str, float] = defaultdict(float)
+    l_passed: dict[str, float] = defaultdict(float)
 
     for rec in data.receipts:
-        qc = data.quality_checks.get(rec.receipt_id)
-        if qc is None:
-            continue
         pol = pol_by_id.get(rec.po_line_id)
         if pol is None:
             continue
@@ -257,6 +261,11 @@ def build_supplier_model(data: EngineData, params: ScoreParameters) -> SupplierM
             continue
         vendor = data.vendors.get(po.vendor_id)
         lane = vendor.lane if vendor else "Domestic"
+        v_grn_delays[po.vendor_id].append((rec.grn_date - pol.promised_date).days)
+
+        qc = data.quality_checks.get(rec.receipt_id)
+        if qc is None:
+            continue
 
         usable_date = max(rec.grn_date, qc.checked_at.date())
         delay = (usable_date - pol.promised_date).days
@@ -270,6 +279,8 @@ def build_supplier_model(data: EngineData, params: ScoreParameters) -> SupplierM
         tot_q = qc.qty_passed + qc.qty_rejected
         v_checked[po.vendor_id] += tot_q
         v_passed[po.vendor_id] += qc.qty_passed
+        l_checked[lane] += tot_q
+        l_passed[lane] += qc.qty_passed
 
     tot_checked = sum(v_checked.values())
     tot_passed = sum(v_passed.values())
@@ -278,9 +289,12 @@ def build_supplier_model(data: EngineData, params: ScoreParameters) -> SupplierM
     vendor_stats: dict[str, VendorStats] = {}
     for vid, v in data.vendors.items():
         ds = sorted(v_delays.get(vid, []))
+        gds = v_grn_delays.get(vid, [])
         n = len(ds)
+        ng = len(gds)
         qc_tot = v_checked.get(vid, 0.0)
         qc_pass = v_passed.get(vid, 0.0)
+        raw_pr = (qc_pass / qc_tot) if qc_tot > 0 else None
         shrunk_pr = (qc_pass + params.alpha_iqc_prior * global_pass_rate) / (qc_tot + params.alpha_iqc_prior)
         vendor_stats[vid] = VendorStats(
             vendor_id=vid,
@@ -294,8 +308,10 @@ def build_supplier_model(data: EngineData, params: ScoreParameters) -> SupplierM
             median_delay=float(ds[n // 2]) if n else None,
             p90_delay=float(ds[min(n - 1, int(0.9 * n))]) if n else None,
             on_time_rate=(sum(1 for d in ds if d <= 0) / n) if n else None,
+            received_on_time_rate=(sum(1 for d in gds if d <= 0) / ng) if ng else None,
             qty_checked=qc_tot,
             qty_passed=qc_pass,
+            raw_pass_rate=raw_pr,
             shrunk_pass_rate=shrunk_pr,
         )
 
@@ -305,6 +321,15 @@ def build_supplier_model(data: EngineData, params: ScoreParameters) -> SupplierM
         lane: float(ds[min(len(ds) - 1, int(0.75 * len(ds)))]) if ds else 25.0
         for lane, ds in lane_sorted.items()
     }
+    g_sorted = sorted(g_delays)
+    g_med = float(g_sorted[len(g_sorted) // 2]) if g_sorted else 0.0
+    lane_median_delay = {
+        lane: float(ds[len(ds) // 2]) if ds else g_med for lane, ds in lane_sorted.items()
+    }
+    lane_pass_rate = {
+        lane: (l_passed[lane] / l_checked[lane]) if l_checked[lane] > 0 else global_pass_rate
+        for lane in set(lane_sorted) | {"Domestic", "Import"}
+    }
     iqc_sorted = sorted(iqc_lags)
     return SupplierModel(
         as_of=data.as_of,
@@ -312,9 +337,11 @@ def build_supplier_model(data: EngineData, params: ScoreParameters) -> SupplierM
         vendor_stats=vendor_stats,
         lane_delays=lane_sorted,
         lane_delays_arr=lane_arr,
-        global_delays=sorted(g_delays),
+        global_delays=g_sorted,
         iqc_lags=iqc_sorted,
         iqc_lags_arr=np.array(iqc_sorted, dtype=np.int32),
         global_pass_rate=global_pass_rate,
         lane_p75=lane_p75,
+        lane_median_delay=lane_median_delay,
+        lane_pass_rate=lane_pass_rate,
     )

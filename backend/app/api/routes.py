@@ -865,7 +865,12 @@ def _build_suppliers(db: Session, as_of_d: date, month_s: str) -> dict[str, Any]
         open_pos_by_v[meta["vendor_id"]] += 1
 
     suppliers = []
-    for vid, vs in sorted(res.supplier_model.vendor_stats.items()):
+    sm = res.supplier_model
+    g_delays = sm.global_delays
+    g_med = float(g_delays[len(g_delays) // 2]) if g_delays else 0.0
+    for vid, vs in sorted(sm.vendor_stats.items()):
+        lane_med = sm.lane_median_delay.get(vs.lane, g_med)
+        lane_pr = sm.lane_pass_rate.get(vs.lane, sm.global_pass_rate)
         suppliers.append(
             {
                 "vendor_id": vid,
@@ -878,9 +883,15 @@ def _build_suppliers(db: Session, as_of_d: date, month_s: str) -> dict[str, Any]
                 "median_delay_days": vs.median_delay,
                 "p90_delay_days": vs.p90_delay,
                 "on_time_rate_pct": round(vs.on_time_rate * 100, 1) if vs.on_time_rate is not None else None,
+                "received_on_time_rate_pct": (
+                    round(vs.received_on_time_rate * 100, 1) if vs.received_on_time_rate is not None else None
+                ),
                 "qty_checked": vs.qty_checked,
                 "qty_passed": vs.qty_passed,
+                "quality_pass_rate_pct": round(vs.raw_pass_rate * 100, 2) if vs.raw_pass_rate is not None else None,
                 "shrunk_pass_rate_pct": round(vs.shrunk_pass_rate * 100, 2),
+                "assumed_lane_delay_days": round(lane_med, 1),
+                "assumed_lane_pass_rate_pct": round(lane_pr * 100, 2),
                 "open_pos_count": open_pos_by_v.get(vid, 0),
             }
         )
@@ -1112,14 +1123,27 @@ def _build_inbox(
     severity_counts: dict[str, int] = defaultdict(int)
     owner_risk: dict[str, float] = defaultdict(float)
     customer_risk: dict[str, float] = defaultdict(float)
+    seen_line_keys: set[tuple[str, str, date]] = set()
+    seen_owner_line_keys: set[tuple[str, str, str, date]] = set()
+    dec_unique_risk = 0.0
+    raw_row_sum = 0.0
 
     for x in filtered:
         stage_counts[x.stage] += 1
         owner_counts[x.owner] += 1
         severity_counts[x.severity] += 1
         if x.value_at_risk is not None:
-            owner_risk[x.owner] += x.value_at_risk
-            customer_risk[x.customer] += x.value_at_risk
+            raw_row_sum += x.value_at_risk
+            lkey = (x.so_id, x.fg_code, x.build_date)
+            if lkey not in seen_line_keys:
+                seen_line_keys.add(lkey)
+                customer_risk[x.customer] += x.value_at_risk
+                if x.build_date.year == 2026 and x.build_date.month == 12:
+                    dec_unique_risk += x.value_at_risk
+            okey = (x.owner, x.so_id, x.fg_code, x.build_date)
+            if okey not in seen_owner_line_keys:
+                seen_owner_line_keys.add(okey)
+                owner_risk[x.owner] += x.value_at_risk
 
     total_filtered = len(filtered)
     page_items = filtered[offset : offset + limit] if limit is not None else filtered[offset:]
@@ -1169,6 +1193,9 @@ def _build_inbox(
         "counts_by_severity": dict(severity_counts),
         "value_at_risk_by_owner": {k: round(v, 2) for k, v in owner_risk.items()},
         "value_at_risk_by_customer": {k: round(v, 2) for k, v in customer_risk.items()},
+        "unique_value_at_risk_inr": round(sum(customer_risk.values()), 2),
+        "december_unique_value_at_risk_inr": round(dec_unique_risk, 2),
+        "raw_row_sum_inr": round(raw_row_sum, 2),
         "reconciliation": reconciliation,
         "items": rows_out,
     }

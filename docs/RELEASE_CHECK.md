@@ -62,4 +62,23 @@ pytest backend/tests/test_engine_math.py backend/tests/test_backtest.py -v:
   10 passed in 15.44s (including test_monte_carlo_fixed_seed_two_calls_equal PASSED)
 ```
 
+---
+
+## PART D — Data Honesty & Reconciliation
+
+### Changes Applied
+- `backend/app/engine/supplier_model.py`, `routes.py`, & `TrustAndSuppliersView.tsx`: Vendors with `0` deliveries now show `"No history"` for delay, received-on-time, usable-on-time, and actual quality pass rate, while showing the model's fallback in a separate `"Assumed (Lane Avg)"` column. Added `"Received On Time %"` (`grn_date <= promised_date`) next to `"Usable On Time %"` with a 1-line definition.
+- `utils/format.ts` & `SimulatorView.tsx`: Added `fmtActionId()` replacing raw `CHASE_VENDOR:PO-5114`-style strings with plain English (`Chase supplier · PO-5114`).
+- `ChaseListView.tsx` & `SimulatorView.tsx`: Documented why Chase List vs What-If units can differ (single-blocker deterministic clear today vs 500-draw Monte Carlo + custom override simulation).
+- `routes.py` & `InboxView.tsx`: Deduplicated inbox exposure by `(so_id, fg_code, build_date)` (`Rs 34.80 Cr` unique across 99 Dec+Jan lines = `Rs 14.83 Cr` Dec + `Rs 19.97 Cr` Jan) instead of naive 518-row sum (`Rs 179.72 Cr`), with reconciliation vs this month's engine plan risk (`Rs 15.45 Cr`).
+- Added `test_inbox_value_not_double_counted_across_parts` and `test_suppliers_zero_deliveries_honest_none`.
+
+### Observed Output
+```text
+ruff check + eslint src + tsc --noEmit: 0 errors
+pytest backend/tests/test_correctness_p1.py backend/tests/test_api.py -v:
+  14 passed in 72.63s
+```
+
+
 

@@ -106,3 +106,28 @@ def test_inbox_fixed_export_date_and_reconciliation_at_dec15(client):
     assert inb_nov["export_date"] == "2026-12-15"
     assert inb_nov["reconciliation"]["matched_count"] == inb_dec["reconciliation"]["matched_count"]
     assert inb_dec["reconciliation"]["matched_count"] >= 450
+
+
+def test_inbox_value_not_double_counted_across_parts(client):
+    inb = client.get("/api/inbox?as_of=2026-12-15").json()
+    # Multiple short parts for the same (so_id, fg_code, build_date) share the same line value_at_risk:
+    # unique line exposure (Rs 34.80 Cr) must be strictly less than naive 518-row sum (Rs 179.72 Cr)
+    # and must equal sum of customer deduplicated exposure.
+    assert inb["unique_value_at_risk_inr"] < inb["raw_row_sum_inr"]
+    assert inb["unique_value_at_risk_inr"] == pytest.approx(
+        sum(inb["value_at_risk_by_customer"].values()), abs=1.0
+    )
+    assert inb["december_unique_value_at_risk_inr"] <= inb["unique_value_at_risk_inr"]
+
+
+def test_suppliers_zero_deliveries_honest_none(client):
+    sup_resp = client.get("/api/suppliers?as_of=2026-10-05&month=2026-10").json()
+    zero_vendors = [s for s in sup_resp["suppliers"] if s["n_deliveries"] == 0]
+    assert len(zero_vendors) > 0
+    for s in zero_vendors:
+        assert s["median_delay_days"] is None
+        assert s["p90_delay_days"] is None
+        assert s["on_time_rate_pct"] is None
+        assert s["quality_pass_rate_pct"] is None
+        assert s["assumed_lane_delay_days"] is not None
+        assert s["assumed_lane_pass_rate_pct"] is not None

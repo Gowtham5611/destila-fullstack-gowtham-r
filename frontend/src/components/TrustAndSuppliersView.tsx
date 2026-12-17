@@ -158,8 +158,11 @@ export function TrustAndSuppliersView({
       {sub === "suppliers" && (
         <div className="surface-card rounded-2xl p-5 shadow-sm">
           <h1 className="text-xl font-semibold">Supplier Scorecard (Promised vs Actual · Before {asOf})</h1>
-          <p className="text-sm mb-4" style={{ color: "var(--text-muted)" }}>
-            Delay = quality-passed date minus promised date. Vendors with fewer than 10 historical deliveries carry a &ldquo;Low data&rdquo; flag and blend toward their lane average.
+          <p className="text-sm mb-1" style={{ color: "var(--text-muted)" }}>
+            Vendors with fewer than 10 historical deliveries carry a &ldquo;Low data&rdquo; flag; vendors with 0 deliveries show &ldquo;No history&rdquo; for actuals while the model falls back to the separate assumed lane average column.
+          </p>
+          <p className="text-xs mb-4 font-medium" style={{ color: "var(--text-muted)" }}>
+            Definition: <strong>Received on time</strong> counts GRN date &le; promised date; <strong>Usable on time</strong> requires quality check pass &le; promised date (near 0% on lanes that systematically slip past promise).
           </p>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
@@ -170,43 +173,60 @@ export function TrustAndSuppliersView({
                   <th className="py-2.5 pr-3 text-right">Deliveries</th>
                   <th className="py-2.5 pr-3 text-right">Median Delay</th>
                   <th className="py-2.5 pr-3 text-right">P90 Delay</th>
-                  <th className="py-2.5 pr-3 text-right">On-Time %</th>
-                  <th className="py-2.5 pr-3 text-right">Quality Pass %</th>
+                  <th className="py-2.5 pr-3 text-right">Received On Time</th>
+                  <th className="py-2.5 pr-3 text-right">Usable On Time</th>
+                  <th className="py-2.5 pr-3 text-right">Quality Pass</th>
+                  <th className="py-2.5 pr-3 text-right">Assumed (Lane Avg)</th>
                   <th className="py-2.5 text-right">Open POs</th>
                 </tr>
               </thead>
               <tbody className="divide-y" style={{ borderColor: "var(--border-hair)" }}>
-                {sups.map((s) => (
-                  <tr key={s.vendor_id}>
-                    <td className="py-2.5 pr-3">
-                      <span className="font-mono text-xs mr-1.5" style={{ color: "var(--text-muted)" }}>{s.vendor_id}</span>
-                      <span className="font-semibold">{s.name}</span>
-                      {s.low_data && (
-                        <span
-                          className="ml-2 rounded-full border px-2 py-0.5 text-[11px] font-semibold"
-                          style={{ color: "var(--warn)", backgroundColor: "var(--warn-bg)", borderColor: "var(--warn-border)" }}
-                        >
-                          Low data (&lt;10)
-                        </span>
-                      )}
-                    </td>
-                    <td className="py-2.5 pr-3 text-xs">{s.lane} ({s.country})</td>
-                    <td className="py-2.5 pr-3 text-right tabular-nums">{s.n_deliveries}</td>
-                    <td className="py-2.5 pr-3 text-right font-semibold tabular-nums">
-                      {s.median_delay_days !== null ? `+${s.median_delay_days}d` : "Unknown"}
-                    </td>
-                    <td className="py-2.5 pr-3 text-right tabular-nums">
-                      {s.p90_delay_days !== null ? `+${s.p90_delay_days}d` : "Unknown"}
-                    </td>
-                    <td className="py-2.5 pr-3 text-right tabular-nums">
-                      {s.on_time_rate_pct !== null ? `${s.on_time_rate_pct}%` : "Unknown"}
-                    </td>
-                    <td className="py-2.5 pr-3 text-right tabular-nums">{s.shrunk_pass_rate_pct}%</td>
-                    <td className="py-2.5 text-right tabular-nums font-semibold">
-                      {fmtUnits(s.open_pos_count)}
-                    </td>
-                  </tr>
-                ))}
+                {sups.map((s) => {
+                  const noHist = (s.n_deliveries ?? 0) === 0;
+                  return (
+                    <tr key={s.vendor_id}>
+                      <td className="py-2.5 pr-3">
+                        <span className="font-mono text-xs mr-1.5" style={{ color: "var(--text-muted)" }}>{s.vendor_id}</span>
+                        <span className="font-semibold">{s.name}</span>
+                        {s.low_data && (
+                          <span
+                            className="ml-2 rounded-full border px-2 py-0.5 text-[11px] font-semibold"
+                            style={{ color: "var(--warn)", backgroundColor: "var(--warn-bg)", borderColor: "var(--warn-border)" }}
+                          >
+                            {noHist ? "No history (0)" : "Low data (<10)"}
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-2.5 pr-3 text-xs">{s.lane} ({s.country})</td>
+                      <td className="py-2.5 pr-3 text-right tabular-nums">{s.n_deliveries}</td>
+                      <td className="py-2.5 pr-3 text-right font-semibold tabular-nums">
+                        {!noHist && s.median_delay_days !== null ? `+${s.median_delay_days}d` : "No history"}
+                      </td>
+                      <td className="py-2.5 pr-3 text-right tabular-nums">
+                        {!noHist && s.p90_delay_days !== null ? `+${s.p90_delay_days}d` : "No history"}
+                      </td>
+                      <td className="py-2.5 pr-3 text-right tabular-nums">
+                        {s.received_on_time_rate_pct !== null && s.received_on_time_rate_pct !== undefined
+                          ? `${s.received_on_time_rate_pct}%`
+                          : "No history"}
+                      </td>
+                      <td className="py-2.5 pr-3 text-right tabular-nums">
+                        {!noHist && s.on_time_rate_pct !== null ? `${s.on_time_rate_pct}%` : "No history"}
+                      </td>
+                      <td className="py-2.5 pr-3 text-right tabular-nums">
+                        {!noHist && s.quality_pass_rate_pct !== null && s.quality_pass_rate_pct !== undefined
+                          ? `${s.quality_pass_rate_pct}%`
+                          : "No history"}
+                      </td>
+                      <td className="py-2.5 pr-3 text-right tabular-nums text-xs" style={{ color: "var(--text-muted)" }}>
+                        +{s.assumed_lane_delay_days ?? 0}d · {s.assumed_lane_pass_rate_pct ?? s.shrunk_pass_rate_pct}% QC
+                      </td>
+                      <td className="py-2.5 text-right tabular-nums font-semibold">
+                        {fmtUnits(s.open_pos_count)}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
