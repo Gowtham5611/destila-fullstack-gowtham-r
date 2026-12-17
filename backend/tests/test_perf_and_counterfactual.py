@@ -1,0 +1,127 @@
+import statistics
+import time
+from datetime import date
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.api.routes import _EVAL_CACHE, warm_startup_caches
+from app.db.models import Base
+from app.db.session import get_db
+from app.engine.chase import compute_chase_list
+from app.engine.readiness import evaluate_readiness
+from app.engine.types import SimulationOverrides, bundle_to_engine_data
+from app.ingest.loader import ingest_all
+from app.main import app
+from app.repositories.as_of_repo import AsOfRepository
+
+DATA_DIR = Path(__file__).resolve().parents[2] / "data"
+
+
+@pytest.fixture(scope="module")
+def perf_client():
+    _EVAL_CACHE.clear()
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(bind=engine)
+    TestingSession = sessionmaker(bind=engine)
+    db = TestingSession()
+    ingest_all(db, DATA_DIR, force=True)
+    warm_startup_caches(db)
+    db.close()
+
+    def override_get_db():
+        s = TestingSession()
+        try:
+            yield s
+        finally:
+            s.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    with TestClient(app) as c:
+        yield c
+    app.dependency_overrides.clear()
+
+
+def test_cached_endpoints_under_300ms_p95(perf_client):
+    endpoints = [
+        "/api/health",
+        "/api/dashboard?as_of=2026-12-15&month=2026-12",
+        "/api/dashboard?as_of=2026-11-01&month=2026-11",
+        "/api/readiness/days?as_of=2026-12-15&month=2026-12&day=2026-12-15",
+        "/api/orders/SO-151?as_of=2026-12-15&month=2026-12",
+        "/api/suppliers?as_of=2026-11-01&month=2026-11",
+        "/api/actions?as_of=2026-12-15&month=2026-12",
+        "/api/inbox?as_of=2026-12-15",
+        "/api/data-quality?as_of=2026-11-01&month=2026-11",
+        "/api/backtest?as_of=2026-12-15",
+    ]
+    for path in endpoints:
+        samples = []
+        for _ in range(5):
+            t0 = time.perf_counter()
+            r = perf_client.get(path)
+            assert r.status_code == 200
+            samples.append((time.perf_counter() - t0) * 1000)
+        p95 = max(samples)
+        assert p95 < 300.0, f"{path} cached p95={p95:.1f}ms exceeded 300ms budget"
+
+
+def test_cold_compute_and_simulate_under_2s(perf_client):
+    _EVAL_CACHE.clear()
+    t0 = time.perf_counter()
+    r = perf_client.get("/api/dashboard?as_of=2026-12-15&month=2026-12")
+    cold_ms = (time.perf_counter() - t0) * 1000
+    assert r.status_code == 200
+    assert cold_ms < 2000.0, f"Cold dashboard compute {cold_ms:.1f}ms exceeded 2000ms budget"
+
+    t1 = time.perf_counter()
+    sim = perf_client.post(
+        "/api/simulate",
+        json={"as_of": "2026-12-15", "month": "2026-12", "approve_po_ids": ["PO-4785"], "mark_po_arrived": ["PO-4785"]},
+    )
+    sim_ms = (time.perf_counter() - t1) * 1000
+    assert sim.status_code == 200
+    assert sim_ms < 2000.0, f"Cold simulate {sim_ms:.1f}ms exceeded 2000ms budget"
+
+
+def test_counterfactual_incremental_equals_full_rerun():
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    Base.metadata.create_all(bind=engine)
+    db = sessionmaker(bind=engine)()
+    try:
+        ingest_all(db, DATA_DIR, force=True)
+        repo = AsOfRepository(db)
+        data = bundle_to_engine_data(repo.get_snapshot_bundle(date(2026, 12, 15), "2026-12"), "2026-12")
+        base = evaluate_readiness(data, run_monte_carlo=False)
+        actions = compute_chase_list(data, base)
+        assert len(actions) > 0
+        for act in actions:
+            ov = SimulationOverrides()
+            if act.action_type == "Approve BOM":
+                ov.approve_bom_fgs.add(act.target_key)
+            elif act.action_type == "Approve PO":
+                ov.approve_po_ids.add(act.target_key)
+                ov.expedite_po_ids.add(act.target_key)
+            elif act.action_type == "Clear IQC":
+                ov.clear_iqc_po_ids.add(act.target_key)
+            elif act.action_type == "Chase Vendor":
+                ov.expedite_po_ids.add(act.target_key)
+            elif act.action_type == "Raise PO":
+                for line in base.line_results:
+                    if not line.is_past:
+                        for p in line.parts:
+                            if p.rm_code == act.target_key and p.shortfall_after_po > 1e-6:
+                                ov.raise_po_keys.add((act.target_key, line.so_id))
+            full = evaluate_readiness(data, overrides=ov, run_monte_carlo=False, supplier_model=base.supplier_model)
+            full_du = round(full.totals.expected_units - base.totals.expected_units, 2)
+            assert abs(full_du - act.units_unlocked) <= 0.05, f"{act.action_id}: inc={act.units_unlocked} vs full={full_du}"
+    finally:
+        db.close()

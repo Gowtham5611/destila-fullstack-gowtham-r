@@ -1,9 +1,10 @@
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from typing import Any, Optional
 
 from app.engine.readiness import ReadinessResult, evaluate_readiness
+from app.engine.supplier_model import build_supplier_model
 from app.engine.types import EngineData, ScoreParameters
 
 
@@ -291,9 +292,16 @@ def fit_calibration_on_history(
     best_params = ScoreParameters()
     best_loss = float("inf")
 
-    for gamma in (0.85, 1.0, 1.15, 1.35, 1.55):
+    # Precompute base supplier models and actuals once per training month
+    prepared = []
+    for d, end_d, full_acts in train_datasets:
+        base_model = build_supplier_model(d, ScoreParameters())
+        act_map = _allocate_actuals_for_eval(d, end_d, d.month, full_acts)
+        prepared.append((d, end_d, base_model, act_map))
+
+    for gamma in (0.85, 1.0, 1.2, 1.45):
         for unapp_conv in (0.25, 0.45, 0.65):
-            for stale_decay in (0.02, 0.035, 0.06):
+            for stale_decay in (0.02, 0.04):
                 p = ScoreParameters(
                     prob_calibration_gamma=gamma,
                     unapproved_conversion=unapp_conv,
@@ -301,12 +309,11 @@ def fit_calibration_on_history(
                     mc_runs=1,
                 )
                 loss = 0.0
-                for d, end_d, full_acts in train_datasets:
-                    res = evaluate_readiness(d, params=p, run_monte_carlo=False)
+                for d, end_d, base_model, act_map in prepared:
+                    m = replace(base_model, params=p, _po_prob_cache={}, _iqc_prob_cache={})
+                    res = evaluate_readiness(d, params=p, run_monte_carlo=False, supplier_model=m)
                     pred_map = {l.plan_line_id: l.expected_units for l in res.line_results if l.build_date <= end_d}
-                    act_map = _allocate_actuals_for_eval(d, end_d, d.month, full_acts)
                     summary = _score_predictions("cal", "", d, end_d, pred_map, act_map)
-                    # Penalize both month bias and order weighted MAE
                     loss += abs(summary.month_bias_pts) + 0.5 * summary.order_weighted_mae_pts
                 if loss < best_loss:
                     best_loss = loss

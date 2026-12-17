@@ -1,9 +1,13 @@
+import hashlib
 import json
+import time as pytime
 from collections import defaultdict
 from datetime import date, timedelta
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.api.schemas import (
@@ -20,20 +24,44 @@ from app.api.schemas import (
     SimulateRequest,
     SimulateResponse,
 )
+from app.cache import PARAMS_VERSION, readiness_cache
 from app.config import settings
-from app.db.models import DataQualityIssue, ProductionActual, ValueChainInboxItem
+from app.db.models import ValueChainInboxItem
 from app.db.session import get_db
 from app.engine.backtest import fit_calibration_on_history, run_backtest_eval
 from app.engine.chase import ChaseAction, compute_chase_list
 from app.engine.inbox_reconcile import reconcile_inbox
 from app.engine.readiness import AggregateTotals, LineEval, ReadinessResult, evaluate_readiness
-from app.engine.types import ActualItem, ScoreParameters, SimulationOverrides, bundle_to_engine_data
+from app.engine.types import ActualItem, SimulationOverrides, bundle_to_engine_data
 from app.repositories.as_of_repo import AsOfRepository
 
 router = APIRouter()
 
-# In-process memoization cache keyed by (as_of, month) for fast sub-100ms responses on repeat queries
-_EVAL_CACHE: dict[tuple[str, str], tuple[ReadinessResult, list[ChaseAction]]] = {}
+# Backwards-compatible alias cleared by tests when using fresh :memory: DBs
+class _EvalCacheProxy:
+    def clear(self) -> None:
+        readiness_cache.clear(clear_disk=False)
+
+
+_EVAL_CACHE = _EvalCacheProxy()
+
+_METRICS: dict[str, Any] = {
+    "requests_total": 0,
+    "errors_total": 0,
+    "latency_ms_sum": 0.0,
+    "by_endpoint": defaultdict(lambda: {"count": 0, "errors": 0, "latency_ms_sum": 0.0}),
+}
+
+
+def record_http_metric(path: str, status_code: int, duration_ms: float) -> None:
+    _METRICS["requests_total"] += 1
+    _METRICS["latency_ms_sum"] += duration_ms
+    ep = _METRICS["by_endpoint"][path]
+    ep["count"] += 1
+    ep["latency_ms_sum"] += duration_ms
+    if status_code >= 500:
+        _METRICS["errors_total"] += 1
+        ep["errors"] += 1
 
 
 def _parse_as_of(as_of: Optional[str]) -> date:
@@ -145,22 +173,28 @@ def _to_line_out(l: LineEval, include_parts: bool = False) -> PlanLineOut:
     )
 
 
-def _get_eval(db: Session, as_of_d: date, month_s: str, with_chase: bool = True) -> tuple[ReadinessResult, list[ChaseAction], Any]:
-    repo = AsOfRepository(db)
-    bundle = repo.get_snapshot_bundle(as_of=as_of_d, month=month_s)
-    data = bundle_to_engine_data(bundle, month_s)
-    key = (as_of_d.isoformat(), month_s)
-    if key in _EVAL_CACHE:
-        res, actions = _EVAL_CACHE[key]
-        if with_chase and not actions and res.future_planned_units > res.future_expected_units:
-            actions = compute_chase_list(data, res)
-            _EVAL_CACHE[key] = (res, actions)
+def _db_scope(db: Session) -> tuple[str, bool]:
+    bind = db.get_bind()
+    url_s = str(bind.url) if bind is not None else "unknown"
+    is_mem = ":memory:" in url_s
+    return ("mem" if is_mem else url_s), not is_mem
+
+
+def _get_eval(
+    db: Session, as_of_d: date, month_s: str, with_chase: bool = True
+) -> tuple[ReadinessResult, list[ChaseAction], Any]:
+    db_sig, persist = _db_scope(db)
+    key = ("eval", db_sig, as_of_d.isoformat(), month_s, PARAMS_VERSION)
+
+    def _compute():
+        repo = AsOfRepository(db)
+        bundle = repo.get_snapshot_bundle(as_of=as_of_d, month=month_s)
+        data = bundle_to_engine_data(bundle, month_s)
+        res = evaluate_readiness(data, run_monte_carlo=True)
+        actions = compute_chase_list(data, res)
         return res, actions, data
 
-    res = evaluate_readiness(data, run_monte_carlo=True)
-    actions = compute_chase_list(data, res) if with_chase else []
-    _EVAL_CACHE[key] = (res, actions)
-    return res, actions, data
+    return readiness_cache.get_or_compute(key, _compute, persist_disk=persist)
 
 
 def _confidence_badge(res: ReadinessResult) -> DataConfidenceBadge:
@@ -182,7 +216,7 @@ def _confidence_badge(res: ReadinessResult) -> DataConfidenceBadge:
     snap_txt = f"Stock snapshot {res.snapshot_date}" if res.has_snapshot else "No stock snapshot <= as_of (Unknown)"
     summary = (
         f"{snap_txt}; {res.unknown_price_lines} plan line(s) missing price; "
-        f"{res.pending_bom_lines} pending-BOM line(s); {res.waiting_iqc_receipts} receipt(s) waiting IQC; "
+        f"{res.pending_bom_lines} pending-BOM line(s); {res.waiting_iqc_receipts} receipt(s) waiting quality check; "
         f"{res.unapproved_open_pos} unapproved open PO(s)."
     )
     return DataConfidenceBadge(
@@ -198,29 +232,97 @@ def _confidence_badge(res: ReadinessResult) -> DataConfidenceBadge:
     )
 
 
+def _apply_cache_headers(request: Optional[Request], response: Response, payload_key: str) -> Optional[Response]:
+    etag = f'W/"{hashlib.sha256((PARAMS_VERSION + ":" + payload_key).encode()).hexdigest()[:16]}"'
+    response.headers["ETag"] = etag
+    response.headers["Cache-Control"] = "public, max-age=60"
+    if request is not None and request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers={"ETag": etag, "Cache-Control": "public, max-age=60"})
+    return None
+
+
+def warm_startup_caches(db: Session) -> dict[str, Any]:
+    """Warm core (as_of, month) evaluations, back-test, and inbox reconciliation at startup."""
+    t0 = pytime.perf_counter()
+    targets = [
+        (date(2026, 12, 15), "2026-12"),
+        (date(2026, 11, 1), "2026-11"),
+        (date(2026, 12, 1), "2026-12"),
+        (date(2026, 12, 15), "2027-01"),
+    ]
+    for as_of_d, m in targets:
+        _get_eval(db, as_of_d, m, with_chase=True)
+    _compute_backtest_cached(db)
+    _get_inbox_reconciliation(db)
+    return {"warmed_ms": round((pytime.perf_counter() - t0) * 1000, 1), "cache": readiness_cache.stats()}
+
+
 @router.get("/health")
 def health(db: Session = Depends(get_db)) -> dict[str, Any]:
+    db_ok = True
+    try:
+        db.execute(text("SELECT 1"))
+    except Exception:
+        db_ok = False
     repo = AsOfRepository(db)
     return {
-        "status": "ok",
+        "status": "ok" if db_ok else "degraded",
+        "db_ok": db_ok,
+        "cache": readiness_cache.stats(),
         "default_as_of": settings.default_as_of,
         "available_months": repo.get_available_months(),
     }
 
 
+@router.get("/metrics")
+def metrics() -> dict[str, Any]:
+    avg_ms = (
+        round(_METRICS["latency_ms_sum"] / _METRICS["requests_total"], 2)
+        if _METRICS["requests_total"] > 0
+        else 0.0
+    )
+    return {
+        "requests_total": _METRICS["requests_total"],
+        "errors_total": _METRICS["errors_total"],
+        "avg_latency_ms": avg_ms,
+        "cache": readiness_cache.stats(),
+        "by_endpoint": {
+            k: {
+                "count": v["count"],
+                "errors": v["errors"],
+                "avg_ms": round(v["latency_ms_sum"] / v["count"], 2) if v["count"] else 0.0,
+            }
+            for k, v in sorted(_METRICS["by_endpoint"].items())
+        },
+    }
+
+
 @router.get("/dashboard", response_model=DashboardResponse)
 def get_dashboard(
+    request: Request,
+    response: Response,
     as_of: Optional[str] = Query(default=None),
     month: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
-) -> DashboardResponse:
+) -> Any:
     as_of_d = _parse_as_of(as_of)
     month_s = _default_month(as_of_d, month)
+    not_mod = _apply_cache_headers(request, response, f"dashboard:{as_of_d}:{month_s}")
+    if not_mod is not None:
+        return not_mod
+
     repo = AsOfRepository(db)
     res, actions, _ = _get_eval(db, as_of_d, month_s, with_chase=True)
     m = _to_metrics(res.totals)
 
-    risk_str = f"Rs {m.value_at_risk_inr / 1e5:,.1f}L" if m.value_at_risk_inr is not None else "Unknown Rs"
+    if m.value_at_risk_inr is not None:
+        risk_str = (
+            f"Rs {m.value_at_risk_inr / 1e7:,.2f} Cr"
+            if m.value_at_risk_inr >= 1e7
+            else f"Rs {m.value_at_risk_inr / 1e5:,.1f} L"
+        )
+    else:
+        risk_str = "Unknown Rs"
     unk_note = " (excludes orders with Unknown price)" if m.has_unknown_price else ""
     headline = (
         f"About {m.expected_pct:.0f}% of {month_s}'s plan (range {m.low_pct:.0f}–{m.high_pct:.0f}%) "
@@ -340,12 +442,14 @@ def get_readiness_days(
 def get_orders(
     as_of: Optional[str] = Query(default=None),
     month: Optional[str] = Query(default=None),
+    limit: Optional[int] = Query(default=None, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     as_of_d = _parse_as_of(as_of)
     month_s = _default_month(as_of_d, month)
     res, _, _ = _get_eval(db, as_of_d, month_s, with_chase=False)
-    orders_out = [
+    orders_all = [
         OrderSummaryOut(
             so_id=so_id,
             customer_id=ls[0].customer_id,
@@ -361,7 +465,13 @@ def get_orders(
         ).model_dump()
         for so_id, ag, ls, blk, why in res.order_groups
     ]
-    return {"as_of": as_of_d.isoformat(), "month": month_s, "orders": orders_out}
+    sliced = orders_all[offset : offset + limit] if limit is not None else orders_all[offset:]
+    return {
+        "as_of": as_of_d.isoformat(),
+        "month": month_s,
+        "total": len(orders_all),
+        "orders": sliced,
+    }
 
 
 @router.get("/orders/{so_id}")
@@ -445,7 +555,6 @@ def get_material_detail(
         raise HTTPException(status_code=404, detail=f"Material {rm_code} not found")
     pinfo = data.products[rm_code]
 
-    # Stock breakdown
     reserved_entries = [
         {"so_id": so, "qty_usable": q}
         for (rc, so), q in sorted(data.reserved_stock.items())
@@ -453,7 +562,6 @@ def get_material_detail(
     ]
     free_qty = data.free_stock.get(rm_code, 0.0) if data.has_snapshot else None
 
-    # Open & historical PO lines for this RM
     recs_by_pol: dict[str, list[Any]] = defaultdict(list)
     for r in data.receipts:
         recs_by_pol[r.po_line_id].append(r)
@@ -489,7 +597,6 @@ def get_material_detail(
             }
         )
 
-    # Demand lines in month needing this RM
     demand_lines = []
     for l in res.line_results:
         for part in l.parts:
@@ -565,7 +672,7 @@ def get_po_detail(
                     "gate_date": r.gate_date.isoformat() if r.gate_date else None,
                     "grn_date": r.grn_date.isoformat(),
                     "qty": r.qty,
-                    "qc_status": "Passed/Checked" if qc else "Waiting for quality",
+                    "qc_status": "Passed/Checked" if qc else "Waiting for quality check",
                     "qty_passed": qc.qty_passed if qc else None,
                     "qty_rejected": qc.qty_rejected if qc else None,
                     "checked_at": qc.checked_at.isoformat() if qc else None,
@@ -620,13 +727,19 @@ def get_po_detail(
 
 @router.get("/suppliers")
 def get_suppliers(
+    request: Request,
+    response: Response,
     as_of: Optional[str] = Query(default=None),
     month: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
-) -> dict[str, Any]:
+) -> Any:
     as_of_d = _parse_as_of(as_of)
     month_s = _default_month(as_of_d, month)
-    res, _, data = _get_eval(db, as_of_d, month_s, with_chase=False)
+    not_mod = _apply_cache_headers(request, response, f"suppliers:{as_of_d}:{month_s}")
+    if not_mod is not None:
+        return not_mod
+
+    res, _, _ = _get_eval(db, as_of_d, month_s, with_chase=False)
     open_pos_by_v: dict[str, int] = defaultdict(int)
     for meta in res.po_state.values():
         open_pos_by_v[meta["vendor_id"]] += 1
@@ -640,6 +753,7 @@ def get_suppliers(
                 "country": vs.country,
                 "lane": vs.lane,
                 "n_deliveries": vs.n_deliveries,
+                "low_data": vs.n_deliveries < 10,
                 "mean_delay_days": round(vs.mean_delay, 1) if vs.mean_delay is not None else None,
                 "median_delay_days": vs.median_delay,
                 "p90_delay_days": vs.p90_delay,
@@ -656,21 +770,31 @@ def get_suppliers(
 
 @router.get("/actions")
 def get_actions(
+    request: Request,
+    response: Response,
     as_of: Optional[str] = Query(default=None),
     month: Optional[str] = Query(default=None),
     owner: Optional[str] = Query(default=None),
     action_type: Optional[str] = Query(default=None),
+    limit: Optional[int] = Query(default=None, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
-) -> dict[str, Any]:
+) -> Any:
     as_of_d = _parse_as_of(as_of)
     month_s = _default_month(as_of_d, month)
+    not_mod = _apply_cache_headers(request, response, f"actions:{as_of_d}:{month_s}:{owner}:{action_type}:{limit}:{offset}")
+    if not_mod is not None:
+        return not_mod
+
     _, actions, _ = _get_eval(db, as_of_d, month_s, with_chase=True)
     out = [_to_action_out(a).model_dump() for a in actions]
     if owner:
         out = [x for x in out if x["owner"] == owner]
     if action_type:
         out = [x for x in out if x["action_type"] == action_type]
-    return {"as_of": as_of_d.isoformat(), "month": month_s, "total": len(out), "actions": out}
+    total = len(out)
+    sliced = out[offset : offset + limit] if limit is not None else out[offset:]
+    return {"as_of": as_of_d.isoformat(), "month": month_s, "total": total, "actions": sliced}
 
 
 @router.post("/simulate", response_model=SimulateResponse)
@@ -732,33 +856,65 @@ def post_simulate(req: SimulateRequest, db: Session = Depends(get_db)) -> Simula
     )
 
 
+def _compute_backtest_cached(db: Session) -> dict[str, Any]:
+    db_sig, persist = _db_scope(db)
+    key = ("backtest", db_sig, PARAMS_VERSION)
+
+    def _compute():
+        repo = AsOfRepository(db)
+        full_acts = [
+            ActualItem(a.build_date, a.so_id, a.fg_code, a.built_qty)
+            for a in repo.get_all_actuals()
+        ]
+        oct_d = bundle_to_engine_data(repo.get_snapshot_bundle(date(2026, 10, 5), "2026-10"), "2026-10")
+        nov_d = bundle_to_engine_data(repo.get_snapshot_bundle(date(2026, 11, 1), "2026-11"), "2026-11")
+        dec1_d = bundle_to_engine_data(repo.get_snapshot_bundle(date(2026, 12, 1), "2026-12"), "2026-12")
+
+        cal_oct = fit_calibration_on_history([(oct_d, date(2026, 10, 31), full_acts)])
+        nov_bt = run_backtest_eval(nov_d, date(2026, 11, 30), full_acts, cal_oct)
+
+        cal_oct_nov = fit_calibration_on_history(
+            [(oct_d, date(2026, 10, 31), full_acts), (nov_d, date(2026, 11, 30), full_acts)]
+        )
+        dec_bt = run_backtest_eval(dec1_d, date(2026, 12, 14), full_acts, cal_oct_nov)
+        return {
+            "november": nov_bt,
+            "december_partial": dec_bt,
+        }
+
+    return readiness_cache.get_or_compute(key, _compute, persist_disk=persist)
+
+
 @router.get("/backtest")
 def get_backtest(
+    request: Request,
+    response: Response,
     as_of: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
-) -> dict[str, Any]:
-    repo = AsOfRepository(db)
-    full_acts = [
-        ActualItem(a.build_date, a.so_id, a.fg_code, a.built_qty)
-        for a in db.query(ProductionActual).all()
-    ]
-    oct_d = bundle_to_engine_data(repo.get_snapshot_bundle(date(2026, 10, 5), "2026-10"), "2026-10")
-    nov_d = bundle_to_engine_data(repo.get_snapshot_bundle(date(2026, 11, 1), "2026-11"), "2026-11")
-    dec1_d = bundle_to_engine_data(repo.get_snapshot_bundle(date(2026, 12, 1), "2026-12"), "2026-12")
+) -> Any:
+    not_mod = _apply_cache_headers(request, response, f"backtest:{PARAMS_VERSION}")
+    if not_mod is not None:
+        return not_mod
 
-    cal_oct = fit_calibration_on_history([(oct_d, date(2026, 10, 31), full_acts)])
-    nov_bt = run_backtest_eval(nov_d, date(2026, 11, 30), full_acts, cal_oct)
-
-    cal_oct_nov = fit_calibration_on_history(
-        [(oct_d, date(2026, 10, 31), full_acts), (nov_d, date(2026, 11, 30), full_acts)]
-    )
-    dec_bt = run_backtest_eval(dec1_d, date(2026, 12, 14), full_acts, cal_oct_nov)
-
+    bt = _compute_backtest_cached(db)
     return {
         "requested_as_of": as_of or settings.default_as_of,
-        "november": nov_bt,
-        "december_partial": dec_bt,
+        **bt,
     }
+
+
+def _get_inbox_reconciliation(db: Session) -> dict[str, Any]:
+    db_sig, persist = _db_scope(db)
+    key = ("inbox_reconcile", db_sig, "2026-12-15", PARAMS_VERSION)
+
+    def _compute():
+        repo = AsOfRepository(db)
+        all_items = repo.get_inbox_items()
+        dec_res, _, _ = _get_eval(db, date(2026, 12, 15), "2026-12", with_chase=False)
+        jan_res, _, _ = _get_eval(db, date(2026, 12, 15), "2027-01", with_chase=False)
+        return reconcile_inbox(all_items, dec_res, jan_res)
+
+    return readiness_cache.get_or_compute(key, _compute, persist_disk=persist)
 
 
 @router.get("/inbox")
@@ -770,18 +926,15 @@ def get_inbox(
     vendor: Optional[str] = Query(default=None),
     customer: Optional[str] = Query(default=None),
     q: Optional[str] = Query(default=None),
+    limit: Optional[int] = Query(default=None, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     as_of_d = _parse_as_of(as_of)
     repo = AsOfRepository(db)
     all_items = repo.get_inbox_items()
+    reconciliation = _get_inbox_reconciliation(db)
 
-    # Reconciliation against engine (Dec + Jan)
-    dec_res, _, _ = _get_eval(db, as_of_d, "2026-12", with_chase=False)
-    jan_res, _, _ = _get_eval(db, as_of_d, "2027-01", with_chase=False)
-    reconciliation = reconcile_inbox(all_items, dec_res, jan_res)
-
-    # Filter items
     filtered = all_items
     if severity:
         filtered = [x for x in filtered if x.severity == severity]
@@ -823,6 +976,9 @@ def get_inbox(
             owner_risk[x.owner] += x.value_at_risk
             customer_risk[x.customer] += x.value_at_risk
 
+    total_filtered = len(filtered)
+    page_items = filtered[offset : offset + limit] if limit is not None else filtered[offset:]
+
     rows_out = [
         {
             "id": x.id,
@@ -848,13 +1004,14 @@ def get_inbox(
             "po_id": x.po_id,
             "recommended_action": _recommend_inbox_action(x),
         }
-        for x in filtered
+        for x in page_items
     ]
 
     return {
         "as_of": as_of_d.isoformat(),
+        "export_date": "2026-12-15",
         "total_unfiltered": len(all_items),
-        "total_filtered": len(rows_out),
+        "total_filtered": total_filtered,
         "facets": {
             "stages": sorted({x.stage for x in all_items}),
             "owners": sorted({x.owner for x in all_items}),
@@ -880,7 +1037,7 @@ def _recommend_inbox_action(x: ValueChainInboxItem) -> str:
     if x.stage == "PO awaiting approval":
         return f"Ask {x.owner} to approve {x.po_id or 'pending PO'} ({x.days_in_stage}d stuck)."
     if x.stage == "In quality check":
-        return f"Prioritize IQC clearance with {x.owner} for {x.po_id or x.rm_code}."
+        return f"Prioritize quality check clearance with {x.owner} for {x.po_id or x.rm_code}."
     if x.stage in ("PO raised (with supplier)", "Partly received"):
         return f"Call {x.vendor or 'supplier'} on {x.po_id or 'PO'} to confirm dispatch date."
     return f"Review rejection/shortage on {x.po_id or x.rm_code} with {x.owner} and raise replacement PO."
@@ -888,17 +1045,30 @@ def _recommend_inbox_action(x: ValueChainInboxItem) -> str:
 
 @router.get("/data-quality")
 def get_data_quality(
+    request: Request,
+    response: Response,
     as_of: Optional[str] = Query(default=None),
     month: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
-) -> dict[str, Any]:
+) -> Any:
     as_of_d = _parse_as_of(as_of)
     month_s = _default_month(as_of_d, month)
+    not_mod = _apply_cache_headers(request, response, f"dq:{as_of_d}:{month_s}")
+    if not_mod is not None:
+        return not_mod
+
+    repo = AsOfRepository(db)
     res, _, _ = _get_eval(db, as_of_d, month_s, with_chase=False)
-    issues = db.query(DataQualityIssue).order_by(DataQualityIssue.id).all()
+    issues = repo.get_data_quality_issues()
     return {
         "as_of": as_of_d.isoformat(),
         "month": month_s,
+        "freshness": {
+            "latest_snapshot_date": res.snapshot_date.isoformat() if res.snapshot_date else None,
+            "snapshot_age_days": (as_of_d - res.snapshot_date).days if res.snapshot_date else None,
+            "inbox_export_date": "2026-12-15",
+            "actuals_end_date": "2026-12-14",
+        },
         "confidence": _confidence_badge(res).model_dump(),
         "issues": [
             {

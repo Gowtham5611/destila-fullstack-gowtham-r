@@ -80,6 +80,8 @@ class ProductionPlanLine(Base):
     fg_code: Mapped[str] = mapped_column(String(64), ForeignKey("products.product_code"), index=True)
     planned_qty: Mapped[float] = mapped_column(Float)
 
+    __table_args__ = (Index("ix_plan_build_so_fg", "build_date", "so_id", "fg_code"),)
+
 
 class ProductionActual(Base):
     __tablename__ = "production_actuals"
@@ -88,6 +90,8 @@ class ProductionActual(Base):
     so_id: Mapped[str] = mapped_column(String(32), ForeignKey("sales_orders.so_id"), index=True)
     fg_code: Mapped[str] = mapped_column(String(64), ForeignKey("products.product_code"), index=True)
     built_qty: Mapped[float] = mapped_column(Float)
+
+    __table_args__ = (Index("ix_actual_build_so_fg", "build_date", "so_id", "fg_code"),)
 
 
 class PurchaseOrder(Base):
@@ -112,6 +116,8 @@ class PurchaseOrderLine(Base):
     promised_date: Mapped[date] = mapped_column(Date, index=True)
     qty_received: Mapped[float] = mapped_column(Float)
 
+    __table_args__ = (Index("ix_pol_po_rm", "po_id", "rm_code"),)
+
 
 class Receipt(Base):
     __tablename__ = "receipts"
@@ -120,6 +126,8 @@ class Receipt(Base):
     gate_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     grn_date: Mapped[date] = mapped_column(Date, index=True)
     qty: Mapped[float] = mapped_column(Float)
+
+    __table_args__ = (Index("ix_rec_pol_grn", "po_line_id", "grn_date"),)
 
 
 class QualityCheck(Base):

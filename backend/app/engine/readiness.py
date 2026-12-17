@@ -1,5 +1,5 @@
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Any, Optional
 
@@ -34,6 +34,10 @@ class PartEval:
     limiting_factor: bool
     po_links: list[dict[str, Any]]
     reason: str
+    avail_stock_for_build: float = 0.0
+    raw_incoming_expected: float = 0.0
+    raw_shortfall_after_po: float = 0.0
+    delta_links: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
@@ -349,7 +353,13 @@ def evaluate_readiness(
                 if po.po_id in overrides.clear_iqc_po_ids:
                     vs = model.vendor_stats.get(po.vendor_id)
                     pr = vs.shrunk_pass_rate if vs else model.global_pass_rate
-                    passed_qty += rec.qty * pr
+                    cleared_usable = rec.qty * pr
+                    if po.so_id:
+                        reserved_pool[(pol.rm_code, po.so_id)] = reserved_pool.get((pol.rm_code, po.so_id), 0.0) + cleared_usable
+                    else:
+                        free_pool[pol.rm_code] = free_pool.get(pol.rm_code, 0.0) + cleared_usable
+                        today_free_pool[pol.rm_code] = today_free_pool.get(pol.rm_code, 0.0) + cleared_usable
+                    passed_qty += rec.qty
                 else:
                     waiting_iqc_receipts_count += 1
                     in_iqc_list.append((rec.grn_date, rec.qty))
@@ -374,6 +384,7 @@ def evaluate_readiness(
                 reserved_pool[(pol.rm_code, po.so_id)] = reserved_pool.get((pol.rm_code, po.so_id), 0.0) + usable_arrived
             else:
                 free_pool[pol.rm_code] = free_pool.get(pol.rm_code, 0.0) + usable_arrived
+                today_free_pool[pol.rm_code] = today_free_pool.get(pol.rm_code, 0.0) + usable_arrived
             outstanding_unrec = 0.0
             in_iqc_list = []
             in_iqc_total = 0.0
@@ -647,6 +658,7 @@ def evaluate_readiness(
             incoming_exp = 0.0
             po_links: list[dict[str, Any]] = []
             mc_allocs: list[dict[str, Any]] = []
+            delta_links: list[dict[str, Any]] = []
             stages_seen: list[str] = []
             part_owner = _owner_name(data, rm_default_buyer.get(b.rm_code), "Manish Gupta")
 
@@ -714,6 +726,8 @@ def evaluate_readiness(
                         part_owner = _owner_name(data, st["buyer_id"], "Rohan Mehta")
 
                 if take_iqc > 1e-6 or take_unrec > 1e-6:
+                    vs = model.vendor_stats.get(st["vendor_id"])
+                    pr = vs.shrunk_pass_rate if vs else model.global_pass_rate
                     incoming_exp += iqc_exp_part + unrec_exp_part
                     v_info = data.vendors.get(st["vendor_id"])
                     po_links.append(
@@ -729,6 +743,16 @@ def evaluate_readiness(
                             "allocated_unreceived": round(take_unrec, 2),
                             "expected_usable": round(iqc_exp_part + unrec_exp_part, 2),
                             "currency": st["currency"],
+                        }
+                    )
+                    delta_links.append(
+                        {
+                            "po_id": st["po_id"],
+                            "pass_rate": pr,
+                            "raw_iqc": take_iqc,
+                            "raw_iqc_exp": iqc_exp_part,
+                            "raw_unrec": take_unrec,
+                            "raw_unrec_exp": unrec_exp_part,
                         }
                     )
                     mc_allocs.append(
@@ -795,6 +819,10 @@ def evaluate_readiness(
                     limiting_factor=False,
                     po_links=po_links,
                     reason=reason,
+                    avail_stock_for_build=future_stock_avail,
+                    raw_incoming_expected=incoming_exp,
+                    raw_shortfall_after_po=shortfall_after_po,
+                    delta_links=delta_links,
                 )
             )
             part_specs_mc.append(
@@ -861,7 +889,7 @@ def evaluate_readiness(
     ordered_lines = [line_evals_by_id[pl.plan_line_id] for pl in data.plan_lines]
     line_id_to_idx = {l.plan_line_id: idx for idx, l in enumerate(ordered_lines)}
 
-    # 5. Seeded Truck-Correlated Monte Carlo Simulation
+    # 5. Seeded Vectorized Truck-Correlated Monte Carlo Simulation
     trial_matrix: Optional[np.ndarray] = None
     if run_monte_carlo and ordered_lines:
         n_runs = params.mc_runs
@@ -873,14 +901,14 @@ def evaluate_readiness(
             if l.is_past:
                 trial_matrix[idx, :] = l.expected_units
 
-        # Sample ONE arrival date per PO (truck correlation across all lines on same PO)
-        po_arrival_trials: dict[str, list[Optional[date]]] = {}
+        # Sample ONE arrival day-offset array per PO (truck correlation across all lines on same PO)
+        po_arrival_offsets: dict[str, np.ndarray] = {}
         for po_id, meta in po_level_meta.items():
             if meta["expedited"]:
-                po_arrival_trials[po_id] = [data.as_of + timedelta(days=1)] * n_runs
+                po_arrival_offsets[po_id] = np.ones(n_runs, dtype=np.int32)
             else:
                 rel_mult = overrides.vendor_reliability_mult.get(meta["vendor_id"], 1.0)
-                po_arrival_trials[po_id] = model.sample_po_usable_dates(
+                po_arrival_offsets[po_id] = model.sample_po_offset_days(
                     rng=rng,
                     vendor_id=meta["vendor_id"],
                     promised_date=meta["promised_date"],
@@ -890,22 +918,22 @@ def evaluate_readiness(
                     reliability_mult=rel_mult,
                 )
 
-        # Cache pass rates per vendor
         v_pass_rate = {
             vid: vs.shrunk_pass_rate for vid, vs in model.vendor_stats.items()
         }
+        iqc_offset_cache: dict[date, np.ndarray] = {}
 
         for spec in mc_line_specs:
             pl = spec["plan_line"]
             idx = line_id_to_idx[pl.plan_line_id]
             if spec["bom_blocked"]:
-                continue  # 0 across all trials
+                continue
             part_specs = spec["part_specs"]
             if not part_specs:
                 trial_matrix[idx, :] = pl.planned_qty
                 continue
 
-            # Start with planned_qty cap
+            build_offset = (pl.build_date - data.as_of).days
             buildable = np.full(n_runs, pl.planned_qty, dtype=float)
             for ps in part_specs:
                 avail_arr = np.full(n_runs, ps["usable_now"], dtype=float)
@@ -915,25 +943,24 @@ def evaluate_readiness(
                         continue
                     po_id = alloc["po_id"]
                     pr = v_pass_rate.get(alloc["vendor_id"], model.global_pass_rate)
-                    # In-IQC slices
                     for gdate, sqty in alloc["iqc_slices"]:
-                        clr_dates = model.sample_iqc_clear_dates(rng, gdate, n_runs)
-                        ok_mask = np.array([d <= pl.build_date for d in clr_dates], dtype=float)
-                        avail_arr += ok_mask * sqty * pr
-                    # Unreceived qty from PO truck
+                        clr_offs = iqc_offset_cache.get(gdate)
+                        if clr_offs is None:
+                            clr_offs = model.sample_iqc_offset_days(rng, gdate, n_runs)
+                            iqc_offset_cache[gdate] = clr_offs
+                        avail_arr += (clr_offs <= build_offset) * (sqty * pr)
                     if alloc["unrec_qty"] > 1e-6:
-                        arr_dates = po_arrival_trials.get(po_id, [None] * n_runs)
-                        ok_mask = np.array(
-                            [d is not None and d <= pl.build_date for d in arr_dates],
-                            dtype=float,
-                        )
-                        avail_arr += ok_mask * alloc["unrec_qty"] * pr
+                        arr_offs = po_arrival_offsets.get(po_id)
+                        if arr_offs is not None:
+                            avail_arr += (arr_offs <= build_offset) * (alloc["unrec_qty"] * pr)
                 part_cap = np.floor((avail_arr + 1e-9) / ps["qty_per_fg"])
-                buildable = np.minimum(buildable, part_cap)
+                np.minimum(buildable, part_cap, out=buildable)
 
-            trial_matrix[idx, :] = np.maximum(0.0, buildable)
-            ordered_lines[idx].low_units = round(float(np.percentile(trial_matrix[idx, :], 10)), 2)
-            ordered_lines[idx].high_units = round(float(np.percentile(trial_matrix[idx, :], 90)), 2)
+            np.maximum(buildable, 0.0, out=buildable)
+            trial_matrix[idx, :] = buildable
+            p10, p90 = np.percentile(buildable, [10, 90])
+            ordered_lines[idx].low_units = round(float(p10), 2)
+            ordered_lines[idx].high_units = round(float(p90), 2)
 
     # 6. Aggregations (Month, Days, Orders, Products) using identical line list
     all_indices = list(range(len(ordered_lines)))

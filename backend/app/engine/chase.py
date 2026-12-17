@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any, Optional
 
-from app.engine.readiness import ReadinessResult, evaluate_readiness
+from app.engine.readiness import LineEval, ReadinessResult, evaluate_readiness
 from app.engine.types import EngineData, ScoreParameters, SimulationOverrides
 
 
@@ -51,6 +51,44 @@ def _owner_with_role(data: EngineData, owner_name: str, default_role: str) -> tu
     return owner_name, default_role
 
 
+def _incremental_delta_for_lines(
+    affected_lines: list[LineEval],
+    action_type: str,
+    target_key: str,
+    global_pass_rate: float,
+) -> tuple[float, Optional[float]]:
+    """Compute exact counterfactual (delta_units, delta_value_inr) on affected lines only."""
+    delta_units = 0.0
+    delta_val = 0.0
+    saw_known_price = False
+
+    for line in affected_lines:
+        caps: list[float] = []
+        for p in line.parts:
+            avail = p.avail_stock_for_build + p.raw_incoming_expected
+            if action_type in ("Approve PO", "Chase Vendor"):
+                for dl in p.delta_links:
+                    if dl["po_id"] == target_key:
+                        avail += dl["raw_unrec"] * dl["pass_rate"] - dl["raw_unrec_exp"]
+            elif action_type == "Clear IQC":
+                for dl in p.delta_links:
+                    if dl["po_id"] == target_key:
+                        avail += dl["raw_iqc"] * dl["pass_rate"] - dl["raw_iqc_exp"]
+            elif action_type == "Raise PO":
+                if p.rm_code == target_key and p.raw_shortfall_after_po > 1e-6:
+                    avail += p.raw_shortfall_after_po * global_pass_rate
+            caps.append(min(line.planned_qty, float(int((avail + 1e-9) // p.qty_per_fg))))
+        new_exp = min(caps) if caps else line.planned_qty
+        du = new_exp - line.expected_units
+        if du > 0:
+            delta_units += du
+            if line.unit_price_inr is not None:
+                saw_known_price = True
+                delta_val += du * line.unit_price_inr
+
+    return round(delta_units, 2), (round(delta_val, 2) if saw_known_price else None)
+
+
 def compute_chase_list(
     data: EngineData,
     base: ReadinessResult,
@@ -64,14 +102,11 @@ def compute_chase_list(
     base_planned = base.totals.planned_units
     base_risk_val = base.totals.value_at_risk_inr
 
-    # Average unit price fallback ONLY for ranking when an order has Unknown price (never displayed as INR)
     known_prices = [l.unit_price_inr for l in base.line_results if l.unit_price_inr is not None]
     median_price = sorted(known_prices)[len(known_prices) // 2] if known_prices else 6000.0
 
-    # Collect unique candidate actions across all constrained future lines
     candidates: dict[str, dict[str, Any]] = {}
 
-    # Pre-map PO creation / receipt dates for days_stuck
     rec_min_grn_by_po: dict[str, date] = {}
     pol_to_po = {pl.po_line_id: pl.po_id for pl in data.purchase_order_lines}
     for r in data.receipts:
@@ -81,7 +116,6 @@ def compute_chase_list(
                 if pid not in rec_min_grn_by_po or r.grn_date < rec_min_grn_by_po[pid]:
                     rec_min_grn_by_po[pid] = r.grn_date
 
-    # Historical buyer per RM for Raise PO
     rm_buyer: dict[str, tuple[str, str]] = {}
     for pol in data.purchase_order_lines:
         po = data.purchase_orders.get(pol.po_id)
@@ -89,12 +123,16 @@ def compute_chase_list(
             pinfo = data.people.get(po.buyer_id)
             rm_buyer[pol.rm_code] = (pinfo[0], pinfo[2]) if pinfo else ("Manish Gupta", "Purchase head")
 
+    # Track affected lines per candidate id for fast incremental counterfactual evaluation
+    lines_by_candidate: dict[str, dict[str, LineEval]] = defaultdict(dict)
+
     for line in base.line_results:
         if line.is_past or line.expected_units >= line.planned_qty - 1e-6:
             continue
 
         if not line.bom_approved:
             cid = f"APPROVE_BOM:{line.fg_code}"
+            oname, orole = _owner_with_role(data, "Tarun Joshi", "NPD head")
             c = candidates.setdefault(
                 cid,
                 {
@@ -106,8 +144,8 @@ def compute_chase_list(
                     "po_id": None,
                     "vendor_id": None,
                     "vendor_name": None,
-                    "owner": _owner_with_role(data, "Tarun Joshi", "NPD head")[0],
-                    "owner_role": _owner_with_role(data, "Tarun Joshi", "NPD head")[1],
+                    "owner": oname,
+                    "owner_role": orole,
                     "days_stuck": 14,
                     "earliest_build_date": line.build_date,
                     "orders": set(),
@@ -116,10 +154,10 @@ def compute_chase_list(
             )
             c["orders"].add(line.so_id)
             c["earliest_build_date"] = min(c["earliest_build_date"], line.build_date)
+            lines_by_candidate[cid][line.plan_line_id] = line
             continue
 
         for p in line.parts:
-            # Only look at constrained parts (where stock alone doesn't cover full requirement)
             if p.stage in ("In stock", "Kanban weekly stock"):
                 continue
             if p.usable_now is not None and p.usable_now >= p.required_qty - 1e-6:
@@ -133,7 +171,6 @@ def compute_chase_list(
                 v_info = data.vendors.get(po.vendor_id)
                 v_name = v_info.name if v_info else po.vendor_id
 
-                # 1) Clear IQC
                 if link["allocated_iqc"] > 1e-6:
                     cid = f"CLEAR_IQC:{po_id}"
                     grn_d = rec_min_grn_by_po.get(po_id, data.as_of)
@@ -144,7 +181,7 @@ def compute_chase_list(
                         {
                             "action_type": "Clear IQC",
                             "target_key": po_id,
-                            "title": f"Clear IQC on {po_id} ({p.rm_code} from {v_name})",
+                            "title": f"Clear quality check on {po_id} ({p.rm_code} from {v_name})",
                             "rm_code": p.rm_code,
                             "rm_name": p.rm_name,
                             "po_id": po_id,
@@ -160,8 +197,8 @@ def compute_chase_list(
                     )
                     c["orders"].add(line.so_id)
                     c["earliest_build_date"] = min(c["earliest_build_date"], line.build_date)
+                    lines_by_candidate[cid][line.plan_line_id] = line
 
-                # 2) Approve PO
                 if not link["is_approved"] and link["allocated_unreceived"] > 1e-6:
                     cid = f"APPROVE_PO:{po_id}"
                     dstuck = max(0, (data.as_of - po.created_at.date()).days)
@@ -187,8 +224,8 @@ def compute_chase_list(
                     )
                     c["orders"].add(line.so_id)
                     c["earliest_build_date"] = min(c["earliest_build_date"], line.build_date)
+                    lines_by_candidate[cid][line.plan_line_id] = line
 
-                # 3) Chase Vendor (approved PO with unreceived qty not guaranteed)
                 if link["is_approved"] and link["allocated_unreceived"] > 1e-6:
                     cid = f"CHASE_VENDOR:{po_id}"
                     prom_d = date.fromisoformat(link["promised_date"])
@@ -216,8 +253,8 @@ def compute_chase_list(
                     )
                     c["orders"].add(line.so_id)
                     c["earliest_build_date"] = min(c["earliest_build_date"], line.build_date)
+                    lines_by_candidate[cid][line.plan_line_id] = line
 
-            # 4) Raise PO (grouped by shared RM across orders)
             if p.shortfall_after_po > 1e-6:
                 cid = f"RAISE_PO:{p.rm_code}"
                 oname, orole = rm_buyer.get(p.rm_code, ("Manish Gupta", "Purchase head"))
@@ -244,52 +281,48 @@ def compute_chase_list(
                 c["orders"].add(line.so_id)
                 c["raise_keys"].add((p.rm_code, line.so_id))
                 c["earliest_build_date"] = min(c["earliest_build_date"], line.build_date)
+                lines_by_candidate[cid][line.plan_line_id] = line
 
-    # Counterfactual re-run for each candidate
     actions: list[ChaseAction] = []
     for cid, meta in candidates.items():
-        ov = SimulationOverrides(
-            approve_bom_fgs=set(base_ov.approve_bom_fgs),
-            approve_po_ids=set(base_ov.approve_po_ids),
-            clear_iqc_po_ids=set(base_ov.clear_iqc_po_ids),
-            expedite_po_ids=set(base_ov.expedite_po_ids),
-            raise_po_keys=set(base_ov.raise_po_keys),
-            po_date_shifts=dict(base_ov.po_date_shifts),
-            mark_po_arrived=set(base_ov.mark_po_arrived),
-            reject_po_qty=dict(base_ov.reject_po_qty),
-            vendor_reliability_mult=dict(base_ov.vendor_reliability_mult),
-            add_free_stock=dict(base_ov.add_free_stock),
-        )
         atype = meta["action_type"]
         tkey = meta["target_key"]
-        if atype == "Approve BOM":
-            ov.approve_bom_fgs.add(tkey)
-        elif atype == "Approve PO":
-            ov.approve_po_ids.add(tkey)
-            ov.expedite_po_ids.add(tkey)  # approving & releasing unblocks delivery
-        elif atype == "Clear IQC":
-            ov.clear_iqc_po_ids.add(tkey)
-        elif atype == "Chase Vendor":
-            ov.expedite_po_ids.add(tkey)
-        elif atype == "Raise PO":
-            ov.raise_po_keys |= meta["raise_keys"]
 
-        cf = evaluate_readiness(
-            data=data,
-            params=params,
-            overrides=ov,
-            run_monte_carlo=False,
-            supplier_model=model,
-        )
-        extra_units = round(cf.totals.expected_units - base_exp, 2)
+        if atype in ("Approve BOM", "Clear IQC"):
+            ov = SimulationOverrides(
+                approve_bom_fgs=set(base_ov.approve_bom_fgs) | ({tkey} if atype == "Approve BOM" else set()),
+                approve_po_ids=set(base_ov.approve_po_ids),
+                clear_iqc_po_ids=set(base_ov.clear_iqc_po_ids) | ({tkey} if atype == "Clear IQC" else set()),
+                expedite_po_ids=set(base_ov.expedite_po_ids),
+                raise_po_keys=set(base_ov.raise_po_keys),
+                po_date_shifts=dict(base_ov.po_date_shifts),
+                mark_po_arrived=set(base_ov.mark_po_arrived),
+                reject_po_qty=dict(base_ov.reject_po_qty),
+                vendor_reliability_mult=dict(base_ov.vendor_reliability_mult),
+                add_free_stock=dict(base_ov.add_free_stock),
+            )
+            cf = evaluate_readiness(
+                data=data,
+                params=params,
+                overrides=ov,
+                run_monte_carlo=False,
+                supplier_model=model,
+            )
+            extra_units = round(cf.totals.expected_units - base_exp, 2)
+            if base_risk_val is not None and cf.totals.value_at_risk_inr is not None:
+                val_unlocked: Optional[float] = round(max(0.0, base_risk_val - cf.totals.value_at_risk_inr), 2)
+            else:
+                val_unlocked = None
+        else:
+            aff = list(lines_by_candidate[cid].values())
+            extra_units, val_unlocked = _incremental_delta_for_lines(
+                aff, atype, tkey, model.global_pass_rate
+            )
+
         if extra_units <= 0.01:
             continue
 
         pts_unlocked = round((extra_units / base_planned) * 100, 2) if base_planned > 0 else 0.0
-        if base_risk_val is not None and cf.totals.value_at_risk_inr is not None:
-            val_unlocked: Optional[float] = round(max(0.0, base_risk_val - cf.totals.value_at_risk_inr), 2)
-        else:
-            val_unlocked = None
 
         days_to_build = max(0, (meta["earliest_build_date"] - data.as_of).days)
         urgency = round(1.0 + 1.0 / (1.0 + days_to_build / 5.0) + min(0.5, meta["days_stuck"] / 30.0), 3)

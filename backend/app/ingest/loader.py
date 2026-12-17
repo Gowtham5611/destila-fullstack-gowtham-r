@@ -7,6 +7,8 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from app.repositories.memory_store import invalidate_memory_store
+
 from app.db.models import (
     Base,
     BomLine,
@@ -319,6 +321,7 @@ def ingest_all(db: Session, data_dir: Path, force: bool = False) -> dict[str, in
     )
     db.bulk_save_objects([DataQualityIssue(**iss) for iss in issues])
     db.commit()
+    invalidate_memory_store()
 
     return {
         "customers": len(customers),

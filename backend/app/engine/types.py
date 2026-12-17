@@ -16,7 +16,7 @@ class ScoreParameters:
     unapproved_conversion: float = 0.45
     partly_received_boost: float = 1.10
     default_iqc_lag_days: int = 2
-    mc_runs: int = 400
+    mc_runs: int = 500
     mc_seed: int = 42
     prob_calibration_gamma: float = 1.0  # >1 conservative, <1 optimistic
 

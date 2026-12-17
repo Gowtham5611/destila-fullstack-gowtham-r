@@ -21,6 +21,7 @@ dist/
 
 # Env / Local DB / Artifacts
 .env
+.cache/
 *.db
 *.sqlite
 *.sqlite3

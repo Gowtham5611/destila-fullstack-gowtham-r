@@ -1,6 +1,7 @@
 import math
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Optional
 
@@ -17,6 +18,7 @@ class VendorStats:
     lane: str
     n_deliveries: int
     delays: list[int]  # sorted (usable_date - promised_date).days
+    delays_arr: np.ndarray
     mean_delay: Optional[float]
     median_delay: Optional[float]
     p90_delay: Optional[float]
@@ -32,30 +34,40 @@ class SupplierModel:
     params: ScoreParameters
     vendor_stats: dict[str, VendorStats]
     lane_delays: dict[str, list[int]]
+    lane_delays_arr: dict[str, np.ndarray]
     global_delays: list[int]
     iqc_lags: list[int]
+    iqc_lags_arr: np.ndarray
     global_pass_rate: float
     lane_p75: dict[str, float]
+    _po_prob_cache: dict[tuple, float] = field(default_factory=dict, repr=False)
+    _iqc_prob_cache: dict[tuple[date, date], float] = field(default_factory=dict, repr=False)
 
     def p_iqc_clears_by(self, grn_date: date, build_date: date) -> float:
-        """Conditional probability an in-IQC receipt clears QC on or before build_date."""
-        if build_date < self.as_of:
+        """Conditional probability an in-IQC receipt clears QC on or before build_date (O(log N))."""
+        if build_date <= self.as_of:
             return 0.0
-        # Physical waiting stock is NOT cleared at morning of as_of if build_date == as_of
-        if build_date == self.as_of:
-            return 0.0
+        key = (grn_date, build_date)
+        cached = self._iqc_prob_cache.get(key)
+        if cached is not None:
+            return cached
+
         elapsed = max(0, (self.as_of - grn_date).days)
         target_lag = (build_date - grn_date).days
         if not self.iqc_lags:
-            return 1.0 if (build_date - self.as_of).days >= self.params.default_iqc_lag_days else 0.25
-        tail = [x for x in self.iqc_lags if x >= elapsed]
-        if len(tail) >= 3:
-            p = sum(1 for x in tail if x <= target_lag) / len(tail)
+            p = 1.0 if (build_date - self.as_of).days >= self.params.default_iqc_lag_days else 0.25
         else:
-            # Overdue in IQC clears fast once backlog moves
-            horizon = max(0, (build_date - self.as_of).days)
-            p = 1.0 - math.exp(-0.7 * horizon)
-        return min(0.99, max(0.0, p))
+            lo = bisect_left(self.iqc_lags, elapsed)
+            n_tail = len(self.iqc_lags) - lo
+            if n_tail >= 3:
+                hi = bisect_right(self.iqc_lags, target_lag, lo)
+                p = (hi - lo) / n_tail
+            else:
+                horizon = max(0, (build_date - self.as_of).days)
+                p = 1.0 - math.exp(-0.7 * horizon)
+        res = min(0.99, max(0.0, p))
+        self._iqc_prob_cache[key] = res
+        return res
 
     def _cond_prob_from_dist(
         self,
@@ -67,10 +79,11 @@ class SupplierModel:
     ) -> float:
         if horizon_days <= 0 or target_slack < elapsed_overdue:
             return 0.0
-        tail = [d for d in delays if d >= elapsed_overdue]
-        if len(tail) >= self.params.min_tail_samples:
-            return sum(1 for d in tail if d <= target_slack) / len(tail)
-        # Smooth tail hazard fallback when overdue exceeds empirical sample support
+        lo = bisect_left(delays, elapsed_overdue)
+        n_tail = len(delays) - lo
+        if n_tail >= self.params.min_tail_samples:
+            hi = bisect_right(delays, target_slack, lo)
+            return (hi - lo) / n_tail
         p75 = self.lane_p75.get(lane, 25.0)
         overdue_beyond_p75 = max(0.0, float(elapsed_overdue) - p75)
         arrival_within_h = 1.0 - math.exp(-self.params.stale_hazard_per_day * horizon_days)
@@ -89,6 +102,11 @@ class SupplierModel:
         """P(unreceived PO qty arrives AND passes IQC on or before build_date | as_of)."""
         if build_date <= self.as_of:
             return 0.0
+
+        cache_key = (vendor_id, promised_date, build_date, is_approved, is_partly_received, reliability_mult)
+        cached = self._po_prob_cache.get(cache_key)
+        if cached is not None:
+            return cached
 
         vs = self.vendor_stats.get(vendor_id)
         lane = vs.lane if vs else "Domestic"
@@ -121,9 +139,11 @@ class SupplierModel:
         p = min(0.99, max(0.0, p))
         if self.params.prob_calibration_gamma != 1.0 and p > 0.0:
             p = p ** self.params.prob_calibration_gamma
+
+        self._po_prob_cache[cache_key] = p
         return p
 
-    def sample_po_usable_dates(
+    def sample_po_offset_days(
         self,
         rng: np.random.Generator,
         vendor_id: str,
@@ -132,72 +152,89 @@ class SupplierModel:
         is_partly_received: bool,
         n_runs: int,
         reliability_mult: float = 1.0,
-    ) -> list[Optional[date]]:
-        """Sample PO-level truck arrival+QC dates for Monte Carlo (correlated across PO lines)."""
+    ) -> np.ndarray:
+        """Vectorized PO-level arrival day offsets relative to self.as_of (np.inf = never converts/arrives)."""
         vs = self.vendor_stats.get(vendor_id)
         lane = vs.lane if vs else "Domestic"
         v_delays = vs.delays if vs else []
         l_delays = self.lane_delays.get(lane) or self.global_delays
+
         effective_promised = (
             promised_date
             if is_approved
             else promised_date + timedelta(days=self.params.unapproved_approval_lag_days)
         )
         elapsed_overdue = (self.as_of - effective_promised).days
+        prom_offset = (effective_promised - self.as_of).days
         w = len(v_delays) / (len(v_delays) + self.params.k_shrink) if v_delays else 0.0
 
-        v_tail = [d for d in v_delays if d >= elapsed_overdue]
-        l_tail = [d for d in l_delays if d >= elapsed_overdue]
+        v_lo = bisect_left(v_delays, elapsed_overdue) if v_delays else 0
+        v_tail_len = len(v_delays) - v_lo
+        l_lo = bisect_left(l_delays, elapsed_overdue) if l_delays else 0
+        l_tail_len = len(l_delays) - l_lo
 
-        # Precompute fallback exponential mean in days when tail is sparse
         p75 = self.lane_p75.get(lane, 25.0)
         overdue_beyond_p75 = max(0.0, float(elapsed_overdue) - p75)
         stale_surv = math.exp(-self.params.stale_overdue_decay * overdue_beyond_p75)
 
-        out: list[Optional[date]] = []
-        use_vendor_flags = rng.random(n_runs) < w
-        conv_flags = (
-            rng.random(n_runs) < (self.params.unapproved_conversion * reliability_mult)
+        conv_p = (
+            self.params.unapproved_conversion * reliability_mult
             if not is_approved
-            else rng.random(n_runs) < min(1.0, reliability_mult)
+            else min(1.0, reliability_mult)
         )
-        for i in range(n_runs):
-            if not conv_flags[i]:
-                out.append(None)
-                continue
-            pool = v_tail if (use_vendor_flags[i] and len(v_tail) >= self.params.min_tail_samples) else l_tail
-            if len(pool) >= self.params.min_tail_samples:
-                d = int(pool[int(rng.integers(0, len(pool)))])
-                if is_partly_received and d > elapsed_overdue + 1:
-                    d = elapsed_overdue + max(1, int(round((d - elapsed_overdue) / self.params.partly_received_boost)))
-                arr = effective_promised + timedelta(days=d)
-                if arr <= self.as_of:
-                    arr = self.as_of + timedelta(days=1)
-                out.append(arr)
-            else:
-                if rng.random() > stale_surv:
-                    out.append(None)
-                else:
-                    rem_days = max(1, int(round(rng.exponential(1.0 / self.params.stale_hazard_per_day))))
-                    out.append(self.as_of + timedelta(days=rem_days))
-        return out
+        conv_mask = rng.random(n_runs) < conv_p
+        use_v_mask = (rng.random(n_runs) < w) & (v_tail_len >= self.params.min_tail_samples)
 
-    def sample_iqc_clear_dates(
+        offsets = np.full(n_runs, 10**6, dtype=np.int32)
+        if v_tail_len >= self.params.min_tail_samples:
+            v_arr = vs.delays_arr[v_lo:]  # type: ignore[union-attr]
+            v_idx = rng.integers(0, v_tail_len, size=n_runs)
+            v_sampled = v_arr[v_idx]
+        else:
+            v_sampled = np.zeros(n_runs, dtype=np.int32)
+
+        if l_tail_len >= self.params.min_tail_samples:
+            l_base = self.lane_delays_arr.get(lane)
+            if l_base is None:
+                l_base = np.array(l_delays, dtype=np.int32)
+            l_arr = l_base[l_lo:]
+            l_idx = rng.integers(0, l_tail_len, size=n_runs)
+            l_sampled = l_arr[l_idx]
+            drawn = np.where(use_v_mask, v_sampled, l_sampled)
+            if is_partly_received:
+                adj = elapsed_overdue + np.maximum(
+                    1, np.rint((drawn - elapsed_overdue) / self.params.partly_received_boost).astype(np.int32)
+                )
+                drawn = np.where(drawn > elapsed_overdue + 1, adj, drawn)
+            day_off = np.maximum(1, prom_offset + drawn)
+            offsets = np.where(conv_mask, day_off, 10**6)
+        else:
+            # Sparse tail fallback (vectorized exponential)
+            surv_mask = conv_mask & (rng.random(n_runs) < stale_surv)
+            exp_days = np.maximum(
+                1, np.rint(rng.exponential(1.0 / self.params.stale_hazard_per_day, size=n_runs)).astype(np.int32)
+            )
+            offsets = np.where(surv_mask, exp_days, 10**6)
+            if v_tail_len >= self.params.min_tail_samples:
+                day_off_v = np.maximum(1, prom_offset + v_sampled)
+                offsets = np.where(conv_mask & use_v_mask, day_off_v, offsets)
+
+        return offsets
+
+    def sample_iqc_offset_days(
         self, rng: np.random.Generator, grn_date: date, n_runs: int
-    ) -> list[date]:
+    ) -> np.ndarray:
+        """Vectorized IQC clearance day offsets relative to self.as_of."""
         elapsed = max(0, (self.as_of - grn_date).days)
-        tail = [x for x in self.iqc_lags if x >= elapsed]
-        out: list[date] = []
-        for _ in range(n_runs):
-            if tail:
-                lag = int(tail[int(rng.integers(0, len(tail)))])
-            else:
-                lag = elapsed + max(1, int(round(rng.exponential(1.4))))
-            clr = grn_date + timedelta(days=lag)
-            if clr <= self.as_of:
-                clr = self.as_of + timedelta(days=1)
-            out.append(clr)
-        return out
+        grn_offset = (grn_date - self.as_of).days
+        lo = bisect_left(self.iqc_lags, elapsed) if self.iqc_lags else 0
+        tail_len = len(self.iqc_lags) - lo
+        if tail_len > 0:
+            pool = self.iqc_lags_arr[lo:]
+            lags = pool[rng.integers(0, tail_len, size=n_runs)]
+        else:
+            lags = elapsed + np.maximum(1, np.rint(rng.exponential(1.4, size=n_runs)).astype(np.int32))
+        return np.maximum(1, grn_offset + lags)
 
 
 def build_supplier_model(data: EngineData, params: ScoreParameters) -> SupplierModel:
@@ -253,6 +290,7 @@ def build_supplier_model(data: EngineData, params: ScoreParameters) -> SupplierM
             lane=v.lane,
             n_deliveries=n,
             delays=ds,
+            delays_arr=np.array(ds, dtype=np.int32),
             mean_delay=(sum(ds) / n) if n else None,
             median_delay=float(ds[n // 2]) if n else None,
             p90_delay=float(ds[min(n - 1, int(0.9 * n))]) if n else None,
@@ -263,17 +301,21 @@ def build_supplier_model(data: EngineData, params: ScoreParameters) -> SupplierM
         )
 
     lane_sorted = {lane: sorted(ds) for lane, ds in l_delays.items()}
+    lane_arr = {lane: np.array(ds, dtype=np.int32) for lane, ds in lane_sorted.items()}
     lane_p75 = {
         lane: float(ds[min(len(ds) - 1, int(0.75 * len(ds)))]) if ds else 25.0
         for lane, ds in lane_sorted.items()
     }
+    iqc_sorted = sorted(iqc_lags)
     return SupplierModel(
         as_of=data.as_of,
         params=params,
         vendor_stats=vendor_stats,
         lane_delays=lane_sorted,
+        lane_delays_arr=lane_arr,
         global_delays=sorted(g_delays),
-        iqc_lags=sorted(iqc_lags),
+        iqc_lags=iqc_sorted,
+        iqc_lags_arr=np.array(iqc_sorted, dtype=np.int32),
         global_pass_rate=global_pass_rate,
         lane_p75=lane_p75,
     )

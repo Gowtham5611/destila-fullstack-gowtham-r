@@ -5,6 +5,8 @@ from typing import Optional
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.repositories.memory_store import get_memory_store
+
 from app.db.models import (
     BomLine,
     Customer,
@@ -51,10 +53,47 @@ class SnapshotBundle:
 class AsOfRepository:
     """Strict as_of-scoped repository enforcing zero future leakage at the SQL layer."""
 
-    def __init__(self, db: Session):
+    def __init__(self, db: Session, use_memory_store: bool = True):
         self.db = db
+        self.use_memory_store = use_memory_store
 
     def get_snapshot_bundle(self, as_of: date, month: str) -> SnapshotBundle:
+        store = get_memory_store(self.db) if self.use_memory_store else None
+        if store is not None:
+            (
+                latest_snap_date,
+                sales_orders,
+                sales_order_lines,
+                plan_lines,
+                actuals,
+                purchase_orders,
+                purchase_order_lines,
+                receipts,
+                quality_checks,
+                inventory_rows,
+            ) = store.slice_as_of(as_of, month)
+            return SnapshotBundle(
+                as_of=as_of,
+                snapshot_date=latest_snap_date,
+                has_snapshot=latest_snap_date is not None,
+                customers=store.customers,  # type: ignore[arg-type]
+                vendors=store.vendors,  # type: ignore[arg-type]
+                people=store.people,  # type: ignore[arg-type]
+                products=store.products,  # type: ignore[arg-type]
+                bom_lines=list(store.bom_lines),  # type: ignore[arg-type]
+                sales_orders=sales_orders,  # type: ignore[arg-type]
+                sales_order_lines=sales_order_lines,  # type: ignore[arg-type]
+                all_plan_lines=list(store.all_plan_lines),  # type: ignore[arg-type]
+                plan_lines=plan_lines,  # type: ignore[arg-type]
+                actuals=actuals,  # type: ignore[arg-type]
+                purchase_orders=purchase_orders,  # type: ignore[arg-type]
+                purchase_order_lines=purchase_order_lines,  # type: ignore[arg-type]
+                receipts=receipts,  # type: ignore[arg-type]
+                quality_checks=quality_checks,  # type: ignore[arg-type]
+                inventory_rows=inventory_rows,  # type: ignore[arg-type]
+                data_quality_issues=list(store.data_quality_issues),
+            )
+
         cutoff_dt = datetime.combine(as_of, time.min)  # YYYY-MM-DD 00:00:00
 
         customers = {c.customer_id: c for c in self.db.scalars(select(Customer)).all()}
@@ -204,8 +243,26 @@ class AsOfRepository:
         )
 
     def get_inbox_items(self) -> list[ValueChainInboxItem]:
+        store = get_memory_store(self.db) if self.use_memory_store else None
+        if store is not None:
+            return list(store.inbox_items)
         return list(self.db.scalars(select(ValueChainInboxItem)).all())
 
     def get_available_months(self) -> list[str]:
+        store = get_memory_store(self.db) if self.use_memory_store else None
+        if store is not None:
+            return list(store.available_months)
         rows = self.db.scalars(select(ProductionPlanLine.build_date)).all()
         return sorted({d.strftime("%Y-%m") for d in rows})
+
+    def get_all_actuals(self) -> list[ProductionActual]:
+        store = get_memory_store(self.db) if self.use_memory_store else None
+        if store is not None:
+            return list(store.actuals)  # type: ignore[return-value]
+        return list(self.db.scalars(select(ProductionActual)).all())
+
+    def get_data_quality_issues(self) -> list[DataQualityIssue]:
+        store = get_memory_store(self.db) if self.use_memory_store else None
+        if store is not None:
+            return list(store.data_quality_issues)
+        return list(self.db.scalars(select(DataQualityIssue).order_by(DataQualityIssue.id)).all())

@@ -1,13 +1,49 @@
+import json
+import logging
+import os
+import threading
+import time
+import uuid
+from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import JSONResponse
 
-from app.api.routes import router
+from app.api.routes import record_http_metric, router, warm_startup_caches
 from app.config import settings
 from app.db.models import Base
 from app.db.session import SessionLocal, engine
 from app.ingest.loader import ingest_all
+
+logger = logging.getLogger("destila")
+if not logger.handlers:
+    handler = logging.StreamHandler()
+    logger.addHandler(handler)
+logger.setLevel(logging.INFO)
+
+
+class _RateLimiter:
+    def __init__(self, max_per_minute: int = 1200):
+        self.max_per_minute = max_per_minute
+        self._hits: dict[str, deque[float]] = defaultdict(deque)
+        self._lock = threading.Lock()
+
+    def allow(self, client_ip: str) -> bool:
+        now = time.monotonic()
+        with self._lock:
+            q = self._hits[client_ip]
+            while q and now - q[0] > 60.0:
+                q.popleft()
+            if len(q) >= self.max_per_minute:
+                return False
+            q.append(now)
+            return True
+
+
+_rate_limiter = _RateLimiter(max_per_minute=int(os.getenv("DESTILA_RATE_LIMIT_PER_MIN", "2400")))
 
 
 @asynccontextmanager
@@ -17,6 +53,8 @@ async def lifespan(_app: FastAPI):
     try:
         if settings.data_dir.exists():
             ingest_all(db, settings.data_dir, force=False)
+            warm_info = warm_startup_caches(db)
+            logger.info(json.dumps({"event": "startup_cache_warmed", **warm_info}))
     finally:
         db.close()
     yield
@@ -24,18 +62,78 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title=settings.app_name,
-    version="1.0.0",
+    version="1.1.0",
     description="Plan Readiness Score, Counterfactual Chase List, Back-test, and Value Chain Inbox API.",
     lifespan=lifespan,
 )
 
+cors_origins_env = os.getenv(
+    "DESTILA_CORS_ORIGINS",
+    "http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173,http://127.0.0.1:15173,http://localhost:15173",
+)
+allowed_origins = [o.strip() for o in cors_origins_env.split(",") if o.strip()]
+
+app.add_middleware(GZipMiddleware, minimum_size=500)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
+    allow_origins=allowed_origins,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def observability_and_security_middleware(request: Request, call_next):
+    req_id = request.headers.get("x-request-id") or uuid.uuid4().hex[:12]
+    client_ip = request.client.host if request.client else "unknown"
+
+    if not _rate_limiter.allow(client_ip):
+        return JSONResponse(
+            status_code=429,
+            content={"detail": "Rate limit exceeded. Please retry shortly.", "request_id": req_id},
+        )
+
+    t0 = time.perf_counter()
+    try:
+        response = await call_next(request)
+    except Exception as exc:
+        dur_ms = (time.perf_counter() - t0) * 1000
+        record_http_metric(request.url.path, 500, dur_ms)
+        logger.error(
+            json.dumps(
+                {
+                    "event": "http_error",
+                    "request_id": req_id,
+                    "method": request.method,
+                    "path": request.url.path,
+                    "duration_ms": round(dur_ms, 2),
+                    "error": str(exc),
+                }
+            )
+        )
+        raise
+
+    dur_ms = (time.perf_counter() - t0) * 1000
+    record_http_metric(request.url.path, response.status_code, dur_ms)
+    response.headers["X-Request-ID"] = req_id
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    logger.info(
+        json.dumps(
+            {
+                "event": "http_request",
+                "request_id": req_id,
+                "method": request.method,
+                "path": request.url.path,
+                "status": response.status_code,
+                "duration_ms": round(dur_ms, 2),
+            }
+        )
+    )
+    return response
+
 
 # Mount under /api/* (standard) and /* (direct path compatibility)
 app.include_router(router, prefix="/api")
