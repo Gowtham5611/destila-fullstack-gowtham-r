@@ -180,6 +180,23 @@ export function DrilldownView({ asOf, month, dashboard, node, onNavigate }: Prop
                       {node.level === "order" && `${detail.so_id} · ${detail.customer_name} (Due ${detail.due_date})`}
                       {node.level === "product" && `${detail.fg_code} · ${detail.fg_name}`}
                     </h2>
+                    {node.level === "order" && (
+                      <div className="mt-1 mb-1 flex flex-wrap items-center gap-2 text-xs">
+                        <span
+                          className="rounded-full border px-2.5 py-0.5 font-semibold"
+                          style={{
+                            borderColor: detail.safe_to_promise_date ? "var(--ok-border)" : "var(--warn-border)",
+                            backgroundColor: detail.safe_to_promise_date ? "var(--ok-bg)" : "var(--warn-bg)",
+                            color: detail.safe_to_promise_date ? "var(--ok)" : "var(--warn)",
+                          }}
+                        >
+                          Safe-to-Promise (&ge;90%): {detail.safe_to_promise_date ?? "Uncertain / blocked"}
+                        </span>
+                        {detail.safe_to_promise_note && (
+                          <span style={{ color: "var(--text-muted)" }}>{detail.safe_to_promise_note}</span>
+                        )}
+                      </div>
+                    )}
                     <p className="text-sm" style={{ color: "var(--text-muted)" }}>
                       {node.level === "day" ? detail.days?.[0]?.why_sentence : detail.why_sentence}
                     </p>

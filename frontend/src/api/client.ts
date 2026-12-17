@@ -85,4 +85,14 @@ export const api = {
     fetchJson<any>(
       `${BASE}/data-quality?as_of=${encodeURIComponent(asOf)}&month=${encodeURIComponent(month)}`
     ),
+
+  getDiff: (fromAsOf: string, toAsOf: string, month: string) =>
+    fetchJson<any>(
+      `${BASE}/diff?from_as_of=${encodeURIComponent(fromAsOf)}&to_as_of=${encodeURIComponent(toAsOf)}&month=${encodeURIComponent(month)}`
+    ),
+
+  getAllocationCompare: (asOf: string, month: string) =>
+    fetchJson<any>(
+      `${BASE}/allocation-compare?as_of=${encodeURIComponent(asOf)}&month=${encodeURIComponent(month)}`
+    ),
 };

@@ -7,7 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-PARAMS_VERSION = "v2.2"
+PARAMS_VERSION = "v2.3"
 
 
 class SingleFlightCache:

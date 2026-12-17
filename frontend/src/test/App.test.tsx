@@ -133,10 +133,50 @@ describe("Formatters, StatusBadge, Contrast & App Smoke Tests", () => {
   });
 
   it("renders headline readiness numbers, top chase item, and theme toggle", async () => {
-    globalThis.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => mockDashboard,
-    } as any);
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
+      if (url.includes("/diff")) {
+        return {
+          ok: true,
+          json: async () => ({
+            from_as_of: "2026-12-14",
+            to_as_of: "2026-12-15",
+            month: "2026-12",
+            from_metrics: mockDashboard.metrics,
+            to_metrics: mockDashboard.metrics,
+            score_delta_pts: 0.4,
+            units_delta: 100,
+            value_at_risk_delta_inr: -1200000,
+            pos_arrived_or_cleared: [],
+            pos_slipped: [],
+            blockers_cleared: [],
+            blockers_appeared: [],
+            new_top_actions: [],
+          }),
+        } as any;
+      }
+      if (url.includes("/allocation-compare")) {
+        return {
+          ok: true,
+          json: async () => ({
+            as_of: "2026-12-15",
+            month: "2026-12",
+            earliest_due_date: mockDashboard.metrics,
+            highest_value_first: mockDashboard.metrics,
+            delta_units: 0,
+            delta_pct_pts: 0,
+            risk_reduced_inr: 0,
+            orders_gained: 0,
+            orders_lost: 0,
+            order_diffs: [],
+            why_policy_matters: "Shared stock policy comparison",
+          }),
+        } as any;
+      }
+      return {
+        ok: true,
+        json: async () => mockDashboard,
+      } as any;
+    });
 
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(

@@ -126,6 +126,7 @@ class ReadinessResult:
     pending_bom_lines: int
     waiting_iqc_receipts: int
     unapproved_open_pos: int
+    safe_to_promise_by_order: dict[str, tuple[date | None, str]] = field(default_factory=dict)
 
 
 def _owner_name(data: EngineData, person_id: str | None, fallback: str = "Manish Gupta") -> str:
@@ -200,6 +201,7 @@ def evaluate_readiness(
     overrides: SimulationOverrides | None = None,
     run_monte_carlo: bool = True,
     supplier_model: SupplierModel | None = None,
+    allocation_policy: str = "earliest_due_date",
 ) -> ReadinessResult:
     params = params or ScoreParameters()
     overrides = overrides or SimulationOverrides()
@@ -452,15 +454,27 @@ def evaluate_readiness(
     for k in pol_by_rm_so:
         pol_by_rm_so[k].sort(key=lambda x: (x["promised_date"], x["po_line_id"]))
 
-    # 4. Sort future plan lines deterministically: (so_due_date, build_date, so_id, plan_line_id)
+    # 4. Sort future plan lines deterministically by allocation policy
     def _so_due(so_id: str) -> date:
         so = data.sales_orders.get(so_id)
         return so[1] if so else date(2099, 12, 31)
 
-    future_lines = sorted(
-        [pl for pl in data.plan_lines if pl.build_date >= data.as_of],
-        key=lambda pl: (_so_due(pl.so_id), pl.build_date, pl.so_id, pl.plan_line_id),
-    )
+    if allocation_policy == "highest_value_first":
+        future_lines = sorted(
+            [pl for pl in data.plan_lines if pl.build_date >= data.as_of],
+            key=lambda pl: (
+                -(data.so_line_prices.get((pl.so_id, pl.fg_code)) or 0.0),
+                _so_due(pl.so_id),
+                pl.build_date,
+                pl.so_id,
+                pl.plan_line_id,
+            ),
+        )
+    else:
+        future_lines = sorted(
+            [pl for pl in data.plan_lines if pl.build_date >= data.as_of],
+            key=lambda pl: (_so_due(pl.so_id), pl.build_date, pl.so_id, pl.plan_line_id),
+        )
     past_lines = sorted(
         [pl for pl in data.plan_lines if pl.build_date < data.as_of],
         key=lambda pl: (pl.build_date, pl.plan_line_id),
@@ -891,10 +905,12 @@ def evaluate_readiness(
 
     # 5. Seeded Vectorized Truck-Correlated Monte Carlo Simulation
     trial_matrix: np.ndarray | None = None
+    line_ready_offsets: dict[str, np.ndarray] = {}
     if run_monte_carlo and ordered_lines:
         n_runs = params.mc_runs
         rng = np.random.default_rng(params.mc_seed)
         trial_matrix = np.zeros((len(ordered_lines), n_runs), dtype=float)
+        horizon_grid = np.arange(0, 91, dtype=np.int32)[:, None]
 
         # Past lines are fixed actuals across all trials
         for idx, l in enumerate(ordered_lines):
@@ -922,40 +938,74 @@ def evaluate_readiness(
             vid: vs.shrunk_pass_rate for vid, vs in model.vendor_stats.items()
         }
         iqc_offset_cache: dict[date, np.ndarray] = {}
+        stp_rng = np.random.default_rng(params.mc_seed + 101)
+        po_qc_pass_cache: dict[str, np.ndarray] = {}
 
         for spec in mc_line_specs:
             pl = spec["plan_line"]
             idx = line_id_to_idx[pl.plan_line_id]
             if spec["bom_blocked"]:
+                line_ready_offsets[pl.plan_line_id] = np.full(n_runs, 10**6, dtype=np.int32)
                 continue
             part_specs = spec["part_specs"]
             if not part_specs:
                 trial_matrix[idx, :] = pl.planned_qty
+                line_ready_offsets[pl.plan_line_id] = np.zeros(n_runs, dtype=np.int32)
                 continue
 
             build_offset = (pl.build_date - data.as_of).days
             buildable = np.full(n_runs, pl.planned_qty, dtype=float)
+            line_ready = np.zeros(n_runs, dtype=np.int32)
             for ps in part_specs:
                 avail_arr = np.full(n_runs, ps["usable_now"], dtype=float)
+                req_rm = pl.planned_qty * ps["qty_per_fg"]
+                ev_list: list[tuple[np.ndarray, float]] = []
+                max_possible = float(ps["usable_now"])
+
                 for alloc in ps["allocs"]:
                     if alloc.get("forced_ready"):
-                        avail_arr += alloc["unrec_qty"] * model.global_pass_rate
+                        gain = alloc["unrec_qty"] * model.global_pass_rate
+                        avail_arr += gain
+                        max_possible += alloc["unrec_qty"]
+                        ev_list.append((np.ones(n_runs, dtype=np.int32), alloc["unrec_qty"]))
                         continue
                     po_id = alloc["po_id"]
                     pr = v_pass_rate.get(alloc["vendor_id"], model.global_pass_rate)
+                    qc_mask = po_qc_pass_cache.get(po_id)
+                    if qc_mask is None:
+                        qc_mask = stp_rng.random(n_runs) < pr
+                        po_qc_pass_cache[po_id] = qc_mask
                     for gdate, sqty in alloc["iqc_slices"]:
                         clr_offs = iqc_offset_cache.get(gdate)
                         if clr_offs is None:
                             clr_offs = model.sample_iqc_offset_days(rng, gdate, n_runs)
                             iqc_offset_cache[gdate] = clr_offs
                         avail_arr += (clr_offs <= build_offset) * (sqty * pr)
+                        max_possible += sqty
+                        ev_list.append((np.where(qc_mask, clr_offs, 10**6), sqty))
                     if alloc["unrec_qty"] > 1e-6:
                         arr_offs = po_arrival_offsets.get(po_id)
                         if arr_offs is not None:
                             avail_arr += (arr_offs <= build_offset) * (alloc["unrec_qty"] * pr)
+                            max_possible += alloc["unrec_qty"]
+                            ev_list.append((np.where(qc_mask, arr_offs, 10**6), alloc["unrec_qty"]))
                 part_cap = np.floor((avail_arr + 1e-9) / ps["qty_per_fg"])
                 np.minimum(buildable, part_cap, out=buildable)
 
+                # Earliest day offset d in [0..90] where this part reaches full line requirement
+                if ps["usable_now"] + 1e-6 >= req_rm:
+                    p_ready = np.zeros(n_runs, dtype=np.int32)
+                elif max_possible + 1e-6 < req_rm:
+                    p_ready = np.full(n_runs, 10**6, dtype=np.int32)
+                else:
+                    cum = np.full((91, n_runs), ps["usable_now"], dtype=float)
+                    for off_arr, gain in ev_list:
+                        cum += (off_arr[None, :] <= horizon_grid) * gain
+                    ok = cum + 1e-6 >= req_rm
+                    p_ready = np.where(ok.any(axis=0), ok.argmax(axis=0), 10**6)
+                np.maximum(line_ready, p_ready, out=line_ready)
+
+            line_ready_offsets[pl.plan_line_id] = line_ready
             np.maximum(buildable, 0.0, out=buildable)
             trial_matrix[idx, :] = buildable
             p10, p90 = np.percentile(buildable, [10, 90])
@@ -991,6 +1041,7 @@ def evaluate_readiness(
     for idx, l in enumerate(ordered_lines):
         orders_map[l.so_id].append(idx)
     order_groups = []
+    safe_to_promise_by_order: dict[str, tuple[date | None, str]] = {}
     for so_id in sorted(orders_map):
         idxs = orders_map[so_id]
         ls = [ordered_lines[i] for i in idxs]
@@ -1007,6 +1058,39 @@ def evaluate_readiness(
             blk = worst.primary_blocker
             why = worst.why_sentence
         order_groups.append((so_id, ag, ls, blk, why))
+
+        # Compute Safe-to-Promise date (>=90% likely fully buildable) using exact same MC draws
+        future_ls = [x for x in ls if not x.is_past]
+        if ls[0].so_status == "cancelled":
+            safe_to_promise_by_order[so_id] = (None, "Order cancelled in ERP")
+        elif any(not x.bom_approved for x in ls):
+            safe_to_promise_by_order[so_id] = (None, "Blocked by pending BOM")
+        elif not future_ls:
+            if all(x.expected_units >= x.planned_qty for x in ls):
+                safe_to_promise_by_order[so_id] = (data.as_of, "Completed prior to as-of")
+            else:
+                safe_to_promise_by_order[so_id] = (None, "Missed past schedule (unbuilt carryover)")
+        elif not has_stock or any(x.can_build_today_units is None for x in future_ls):
+            safe_to_promise_by_order[so_id] = (None, "Unknown (no stock snapshot)")
+        elif all((x.can_build_today_units or 0.0) >= x.planned_qty for x in future_ls):
+            safe_to_promise_by_order[so_id] = (data.as_of, "Ready today (100% stock on hand)")
+        elif run_monte_carlo and line_ready_offsets:
+            ord_ready = np.zeros(params.mc_runs, dtype=np.int32)
+            for x in future_ls:
+                l_off = line_ready_offsets.get(x.plan_line_id)
+                if l_off is not None:
+                    ord_ready = np.maximum(ord_ready, l_off)
+            coverable_frac = float((ord_ready < 10**5).mean())
+            if coverable_frac < 0.90:
+                has_unpo = any(any(p.shortfall_after_po > 1e-6 for p in x.parts) for x in future_ls)
+                note = "PO not raised / short open supply" if has_unpo else f"Only {coverable_frac*100:.0f}% reachable within 90d"
+                safe_to_promise_by_order[so_id] = (None, note)
+            else:
+                p90_d = int(np.percentile(ord_ready, 90, method="higher"))
+                stp_date = data.as_of + timedelta(days=p90_d)
+                safe_to_promise_by_order[so_id] = (stp_date, f">=90% likely buildable by {stp_date} (+{p90_d}d)")
+        else:
+            safe_to_promise_by_order[so_id] = (None, "Monte Carlo disabled")
 
     # Group by product
     prod_map: dict[str, list[int]] = defaultdict(list)
@@ -1107,4 +1191,5 @@ def evaluate_readiness(
         pending_bom_lines=pending_bom_lines_count,
         waiting_iqc_receipts=waiting_iqc_receipts_count,
         unapproved_open_pos=len(unapproved_open_pos_set),
+        safe_to_promise_by_order=safe_to_promise_by_order,
     )

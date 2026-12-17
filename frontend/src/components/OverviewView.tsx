@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import {
   Bar,
   CartesianGrid,
@@ -10,6 +11,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { api } from "../api/client";
 import type { ChaseAction, DashboardResponse } from "../types/api";
 import { downloadCsv, fmtInr, fmtPct, fmtUnits, plainActionType } from "../utils/format";
 import { InfoPopover } from "./InfoPopover";
@@ -35,6 +37,26 @@ export function OverviewView({
   onGoDataTrust,
 }: Props) {
   const [subTab, setSubTab] = useState<"orders" | "products" | "days">("orders");
+  const defaultFrom = (() => {
+    const dt = new Date(`${data.as_of}T00:00:00Z`);
+    dt.setUTCDate(dt.getUTCDate() - 1);
+    return dt.toISOString().slice(0, 10);
+  })();
+  const [diffFrom, setDiffFrom] = useState(defaultFrom);
+  const diffFromActive = diffFrom < data.as_of ? diffFrom : defaultFrom;
+
+  const diffQuery = useQuery({
+    queryKey: ["diff", diffFromActive, data.as_of, data.month],
+    queryFn: () => api.getDiff(diffFromActive, data.as_of, data.month),
+    enabled: Boolean(data.as_of && data.month && diffFromActive !== data.as_of),
+  });
+
+  const allocQuery = useQuery({
+    queryKey: ["alloc-compare", data.as_of, data.month],
+    queryFn: () => api.getAllocationCompare(data.as_of, data.month),
+    enabled: Boolean(data.as_of && data.month),
+  });
+
   const m = data.metrics;
   const pi = data.plan_integrity;
 
@@ -437,6 +459,9 @@ export function OverviewView({
                   Expected: <strong>{fmtUnits(o.metrics.expected_units)}</strong> / {fmtUnits(o.metrics.planned_units)} ·{" "}
                   Risk: <strong>{o.metrics.has_unknown_price && o.metrics.value_at_risk_inr === null ? "Unknown" : fmtInr(o.metrics.value_at_risk_inr)}</strong>
                 </div>
+                <div className="text-xs tabular-nums" style={{ color: "var(--text-muted)" }}>
+                  Safe-to-Promise (&ge;90%): <strong>{o.safe_to_promise_date ?? "Blocked / uncertain"}</strong>
+                </div>
                 <div className="text-xs" style={{ color: "var(--text-muted)" }}>
                   {o.why_sentence}
                 </div>
@@ -511,6 +536,7 @@ export function OverviewView({
                   <th className="py-2.5 pr-3 text-right">Today</th>
                   <th className="py-2.5 pr-3 text-right">Expected</th>
                   <th className="py-2.5 pr-3 text-right">Value at Risk</th>
+                  <th className="py-2.5 pr-3">Safe-to-Promise (&ge;90%)</th>
                   <th className="py-2.5 pr-3">Status</th>
                   <th className="py-2.5">Why</th>
                 </tr>
@@ -538,6 +564,17 @@ export function OverviewView({
                       {o.metrics.has_unknown_price && o.metrics.value_at_risk_inr === null
                         ? "Unknown"
                         : fmtInr(o.metrics.value_at_risk_inr)}
+                    </td>
+                    <td className="py-3 pr-3 tabular-nums whitespace-nowrap">
+                      {o.safe_to_promise_date ? (
+                        <span className="font-mono font-semibold" style={{ color: "var(--ok)" }}>
+                          {o.safe_to_promise_date}
+                        </span>
+                      ) : (
+                        <span className="text-xs" style={{ color: "var(--text-muted)" }}>
+                          {o.safe_to_promise_note || "Uncertain"}
+                        </span>
+                      )}
                     </td>
                     <td className="py-3 pr-3">
                       <StatusBadge
@@ -638,6 +675,149 @@ export function OverviewView({
                 ))}
               </tbody>
             </table>
+          )}
+        </div>
+      </section>
+
+      {/* BELOW THE FOLD: What Changed Since + Allocation Policy Comparison */}
+      <section aria-label="Daily changes and allocation policy comparison" className="grid grid-cols-1 gap-5 xl:grid-cols-2">
+        {/* What Changed Since */}
+        <div className="surface-card rounded-2xl p-5 shadow-sm space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-lg font-semibold">What Changed Since</h3>
+              <p className="text-xs" style={{ color: "var(--text-muted)" }}>
+                Zero-leakage delta between two as-of dates for {data.month}.
+              </p>
+            </div>
+            <label className="flex items-center gap-1.5 text-xs font-semibold">
+              From:
+              <input
+                type="date"
+                aria-label="Compare from as-of date"
+                value={diffFromActive}
+                max={data.as_of}
+                onChange={(e) => setDiffFrom(e.target.value)}
+                className="focus-ring surface-subtle rounded-lg px-2 py-1 font-mono text-xs"
+              />
+              <span>&rarr; {data.as_of}</span>
+            </label>
+          </div>
+          {diffQuery.data?.from_metrics ? (
+            <div className="space-y-3 text-sm">
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="surface-subtle rounded-xl p-2.5">
+                  <div className="text-xs" style={{ color: "var(--text-muted)" }}>Readiness</div>
+                  <div className="font-bold tabular-nums">
+                    {Number(diffQuery.data.score_delta_pts ?? 0) >= 0 ? "+" : ""}
+                    {Number(diffQuery.data.score_delta_pts ?? 0).toFixed(2)} pts
+                  </div>
+                </div>
+                <div className="surface-subtle rounded-xl p-2.5">
+                  <div className="text-xs" style={{ color: "var(--text-muted)" }}>Expected Units</div>
+                  <div className="font-bold tabular-nums">
+                    {diffQuery.data.units_delta >= 0 ? "+" : ""}
+                    {fmtUnits(diffQuery.data.units_delta)}
+                  </div>
+                </div>
+                <div className="surface-subtle rounded-xl p-2.5">
+                  <div className="text-xs" style={{ color: "var(--text-muted)" }}>POs Slipped / Cleared</div>
+                  <div className="font-bold tabular-nums">
+                    {diffQuery.data.pos_slipped?.length ?? 0} / {diffQuery.data.pos_arrived_or_cleared?.length ?? 0}
+                  </div>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 text-xs">
+                <div className="surface-subtle rounded-xl p-3">
+                  <div className="font-bold uppercase mb-1" style={{ color: "var(--ok)" }}>
+                    Cleared Blockers ({diffQuery.data.blockers_cleared?.length ?? 0})
+                  </div>
+                  {(diffQuery.data.blockers_cleared || []).slice(0, 3).map((b: any) => (
+                    <div key={b.action_id} className="truncate">{b.title}</div>
+                  ))}
+                  {(!diffQuery.data.blockers_cleared || diffQuery.data.blockers_cleared.length === 0) && (
+                    <div style={{ color: "var(--text-muted)" }}>No blockers cleared in window.</div>
+                  )}
+                </div>
+                <div className="surface-subtle rounded-xl p-3">
+                  <div className="font-bold uppercase mb-1" style={{ color: "var(--warn)" }}>
+                    New / Slipped ({diffQuery.data.blockers_appeared?.length ?? 0} new · {diffQuery.data.pos_slipped?.length ?? 0} slipped POs)
+                  </div>
+                  {(diffQuery.data.blockers_appeared || []).slice(0, 2).map((b: any) => (
+                    <div key={b.action_id} className="truncate">{b.title}</div>
+                  ))}
+                  {(diffQuery.data.pos_slipped || []).slice(0, 2).map((p: any) => (
+                    <div key={p.po_id} className="truncate">
+                      {p.po_id} ({p.vendor_name}, {p.days_overdue}d past promise)
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="text-xs" style={{ color: "var(--text-muted)" }}>Loading daily delta comparison...</div>
+          )}
+        </div>
+
+        {/* Allocation Policy Comparison */}
+        <div className="surface-card rounded-2xl p-5 shadow-sm space-y-3">
+          <div>
+            <h3 className="text-lg font-semibold">Stock Allocation Policy Comparison</h3>
+            <p className="text-xs" style={{ color: "var(--text-muted)" }}>
+              {allocQuery.data?.why_policy_matters || "Compares shared-stock allocation by earliest due date vs highest order value."}
+            </p>
+          </div>
+          {allocQuery.data?.earliest_due_date ? (
+            <div className="space-y-3 text-sm">
+              <div className="grid grid-cols-2 gap-3">
+                <div className="surface-subtle rounded-xl p-3">
+                  <div className="text-xs font-bold uppercase" style={{ color: "var(--text-muted)" }}>
+                    Earliest Due Date First (Baseline)
+                  </div>
+                  <div className="mt-1 text-xl font-bold tabular-nums">
+                    {fmtPct(allocQuery.data.earliest_due_date.expected_pct)}
+                  </div>
+                  <div className="text-xs tabular-nums" style={{ color: "var(--text-muted)" }}>
+                    {fmtUnits(allocQuery.data.earliest_due_date.expected_units)} u · {fmtInr(allocQuery.data.earliest_due_date.value_at_risk_inr)} risk
+                  </div>
+                </div>
+                <div className="surface-subtle rounded-xl p-3">
+                  <div className="text-xs font-bold uppercase" style={{ color: "var(--accent-text)" }}>
+                    Highest Value First (INR)
+                  </div>
+                  <div className="mt-1 text-xl font-bold tabular-nums">
+                    {fmtPct(allocQuery.data.highest_value_first.expected_pct)}
+                  </div>
+                  <div className="text-xs tabular-nums" style={{ color: "var(--text-muted)" }}>
+                    {fmtUnits(allocQuery.data.highest_value_first.expected_units)} u · {fmtInr(allocQuery.data.highest_value_first.value_at_risk_inr)} risk
+                  </div>
+                </div>
+              </div>
+              <div className="text-xs" style={{ color: "var(--text-muted)" }}>
+                Switching to Highest Value shifts{" "}
+                <strong>{allocQuery.data.delta_units >= 0 ? "+" : ""}{fmtUnits(allocQuery.data.delta_units)} u</strong>{" "}
+                ({allocQuery.data.orders_gained} orders gain, {allocQuery.data.orders_lost} lose priority).
+                {allocQuery.data.risk_reduced_inr !== null && (
+                  <> Net revenue at risk delta: <strong>{fmtInr(-allocQuery.data.risk_reduced_inr)}</strong>.</>
+                )}
+              </div>
+              {allocQuery.data.order_diffs?.length > 0 && (
+                <div className="space-y-1 text-xs">
+                  {allocQuery.data.order_diffs.slice(0, 3).map((od: any) => (
+                    <div key={od.so_id} className="surface-subtle rounded-lg px-2.5 py-1.5 flex justify-between">
+                      <span>
+                        <strong className="font-mono">{od.so_id}</strong> ({od.customer_name} · due {od.due_date})
+                      </span>
+                      <span className="font-mono font-semibold tabular-nums">
+                        {od.delta_units >= 0 ? "+" : ""}{fmtUnits(od.delta_units)} u
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="text-xs" style={{ color: "var(--text-muted)" }}>Comparing allocation policies...</div>
           )}
         </div>
       </section>

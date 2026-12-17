@@ -116,6 +116,53 @@ export function TrustAndSuppliersView({
             </div>
           </div>
 
+          {/* Model Card */}
+          <div className="surface-card rounded-2xl p-5 shadow-sm space-y-4">
+            <div>
+              <span className="text-xs font-bold uppercase tracking-wider" style={{ color: "var(--accent-text)" }}>
+                Model Card · Readiness &amp; Supplier Risk Engine
+              </span>
+              <h2 className="text-lg font-semibold mt-0.5">How the Model Works, Assumptions, Parameters &amp; Limits</h2>
+            </div>
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 text-sm">
+              <div className="surface-subtle rounded-xl p-4 space-y-1.5">
+                <div className="text-xs font-bold uppercase" style={{ color: "var(--text-muted)" }}>Core Assumptions</div>
+                <ul className="list-disc pl-4 space-y-1 text-xs">
+                  <li>Only BOM lines marked <code>approved</code> are usable; <code>pending</code> BOM lines block finished builds at 0.</li>
+                  <li>Warehouse stock with an <code>so_id</code> is strictly reserved for that order; free stock allocates deterministically by earliest due date first.</li>
+                  <li>Receipts awaiting quality check are 0% buildable today; future readiness uses empirical IQC clearance lag &times; shrunk vendor pass rate.</li>
+                  <li>Multiple material lines on the same PO share a single random arrival draw in Monte Carlo (same truck correlation).</li>
+                </ul>
+              </div>
+              <div className="surface-subtle rounded-xl p-4 space-y-1.5">
+                <div className="text-xs font-bold uppercase" style={{ color: "var(--text-muted)" }}>Key Parameters (v2 Calibrated)</div>
+                <ul className="list-disc pl-4 space-y-1 text-xs">
+                  <li><strong>Vendor delay shrinkage (k=10):</strong> Low-volume vendors blend toward Domestic/Import lane delay distributions.</li>
+                  <li><strong>QC pass prior (alpha=500 u):</strong> Beta-Binomial smoothing stabilizes pass rates for small sample vendors.</li>
+                  <li><strong>Draft PO conversion (0.65) + lag (+2d):</strong> Unapproved POs suffer lead-time delay and non-approval risk.</li>
+                  <li><strong>Monte Carlo (500 fixed-seed trials, seed=42):</strong> Reproducible P10–P90 band and order Safe-to-Promise (&ge;90%) date.</li>
+                </ul>
+              </div>
+              <div className="surface-subtle rounded-xl p-4 space-y-1.5">
+                <div className="text-xs font-bold uppercase" style={{ color: "var(--text-muted)" }}>Known Limits</div>
+                <ul className="list-disc pl-4 space-y-1 text-xs">
+                  <li>Models material readiness, not daily assembly-line machine hours or labor capacity constraints.</li>
+                  <li>Gate arrivals prior to GRN booking remain hidden when <code>grn_date &gt;= as_of</code> to enforce strict zero leakage.</li>
+                  <li>Chase actions rank single-blocker unlocks independently rather than joint multi-part bundles.</li>
+                </ul>
+              </div>
+              <div className="surface-subtle rounded-xl p-4 space-y-1.5">
+                <div className="text-xs font-bold uppercase" style={{ color: "var(--text-muted)" }}>Automated Test &amp; Verification Status</div>
+                <ul className="list-disc pl-4 space-y-1 text-xs">
+                  <li>Strict zero-leakage SQL enforcement tested across POs, approvals, QC checks, actuals, and stock snapshots.</li>
+                  <li>Line = Day = Order = Product reconciliation verified across all 5 dashboard `(as_of, plan)` states.</li>
+                  <li>Counterfactual delta engine verified equal to full model re-runs; fixed MC seed tested identical across calls.</li>
+                  <li>Freshness ({asOf}): stock snapshot <strong>{dq.freshness?.latest_snapshot_date ?? "None"}</strong>, actuals through <strong>{dq.freshness?.actuals_end_date}</strong>.</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 gap-4">
             {dq.issues.map((iss: any) => (
               <div key={iss.code} className="surface-card rounded-2xl p-5 shadow-sm">

@@ -129,3 +129,30 @@ def test_inbox_backtest_and_data_quality(client):
     assert bt.status_code == 200
     assert len(bt.json()["november"]["models"]) == 3
     assert len(bt.json()["december_partial"]["models"]) == 3
+
+
+def test_part_e_differentiators(client):
+    # 1. Safe-to-promise date present on orders & order detail
+    dash = client.get("/api/dashboard?as_of=2026-12-15&month=2026-12").json()
+    assert all("safe_to_promise_note" in o for o in dash["orders"])
+    first_so = dash["orders"][0]["so_id"]
+    od = client.get(f"/api/orders/{first_so}?as_of=2026-12-15&month=2026-12").json()
+    assert "safe_to_promise_date" in od and "safe_to_promise_note" in od
+
+    # 2. Chase actions include deterministic call_message & PO details
+    acts = client.get("/api/actions?as_of=2026-12-15&month=2026-12").json()["actions"]
+    assert all(len(a["call_message"]) > 20 for a in acts)
+
+    # 3. What changed since (strict per-date diff)
+    diff = client.get("/api/diff?from_as_of=2026-12-14&to_as_of=2026-12-15&month=2026-12")
+    assert diff.status_code == 200
+    dj = diff.json()
+    assert dj["from_as_of"] == "2026-12-14" and dj["to_as_of"] == "2026-12-15"
+    assert "score_delta_pts" in dj and "new_top_actions" in dj
+
+    # 4. Allocation policy comparison
+    alloc = client.get("/api/allocation-compare?as_of=2026-12-15&month=2026-12")
+    assert alloc.status_code == 200
+    aj = alloc.json()
+    assert aj["earliest_due_date"]["planned_units"] == aj["highest_value_first"]["planned_units"]
+    assert len(aj["why_policy_matters"]) > 20

@@ -72,6 +72,10 @@ class ChaseActionOut(BaseModel):
     rank_score: float
     confidence: str
     why_ranked: str
+    po_qty: float | None = None
+    promised_date: date | None = None
+    days_past_promise: int | None = None
+    call_message: str = ""
 
 
 class PartStatusOut(BaseModel):
@@ -113,6 +117,8 @@ class PlanLineOut(BaseModel):
     so_status: str
     primary_blocker: str
     why_sentence: str
+    safe_to_promise_date: date | None = None
+    safe_to_promise_note: str = ""
     parts: list[PartStatusOut] = []
 
 
@@ -123,6 +129,8 @@ class DaySummaryOut(BaseModel):
     line_count: int
     primary_blocker: str
     why_sentence: str
+    safe_to_promise_date: date | None = None
+    safe_to_promise_note: str = ""
 
 
 class OrderSummaryOut(BaseModel):
@@ -137,6 +145,8 @@ class OrderSummaryOut(BaseModel):
     products: list[str]
     primary_blocker: str
     why_sentence: str
+    safe_to_promise_date: date | None = None
+    safe_to_promise_note: str = ""
 
 
 class ProductSummaryOut(BaseModel):
@@ -149,6 +159,8 @@ class ProductSummaryOut(BaseModel):
     orders: list[str]
     primary_blocker: str
     why_sentence: str
+    safe_to_promise_date: date | None = None
+    safe_to_promise_note: str = ""
 
 
 class DashboardResponse(BaseModel):

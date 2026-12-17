@@ -82,3 +82,19 @@ pytest backend/tests/test_correctness_p1.py backend/tests/test_api.py -v:
 
 
 
+
+## PART E — Four Differentiators & Model Card
+1. Safe-to-Promise Date (`>= 90%` likely fully buildable from same MC draws using seeded Bernoulli IQC pass mask): exposed on Order drill-down (`/orders/{so_id}`) and as `Safe-to-Promise (>=90%)` column in Overview Orders table (`7` December orders and `4` January orders reach `>=90%` within 90d; others report honest diagnostics like `Only 17% reachable within 90d` or `PO not raised / short open supply`).
+2. Buyer Call Sheet & Deterministic Supplier Message: added owner-grouped printable Call Sheet and copy-paste WhatsApp/email template in `ChaseListView.tsx` built strictly from PO qty, promised date, days late, and units unlocked (zero LLM).
+3. What Changed Since (`GET /api/diff`): compares two as-of dates (default `2026-12-14` vs `2026-12-15`) showing score delta, POs arrived/slipped, and new top actions.
+4. Stock Allocation Policy Comparison (`GET /api/allocation-compare`): compares `"Earliest due date first"` vs `"Highest order value first"` readiness & INR at risk.
+5. Model Card on Data Trust & Suppliers page (`TrustAndSuppliersView.tsx`): plain-English assumptions, parameters (`v2.3`), known limits, test status, and freshness.
+
+### Observed Output
+```text
+ruff check: All checks passed!
+2026-12-15/2026-12 STP_COUNT: 7 orders >=90% likely buildable
+2026-12-15/2027-01 STP_COUNT: 4 orders >=90% likely buildable
+pytest backend/tests/test_api.py -v: 5 passed in 15.72s (incl. test_part_e_differentiators)
+npm run lint && npm run typecheck && npm test && npm run build: 0 errors, 4/4 vitest passed, vite built in 17.23s
+```

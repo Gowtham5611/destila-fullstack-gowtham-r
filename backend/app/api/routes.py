@@ -122,6 +122,10 @@ def _to_action_out(a: ChaseAction) -> ChaseActionOut:
         rank_score=a.rank_score,
         confidence=a.confidence,
         why_ranked=a.why_ranked,
+        po_qty=a.po_qty,
+        promised_date=a.promised_date,
+        days_past_promise=a.days_past_promise,
+        call_message=a.call_message,
     )
 
 
@@ -336,6 +340,8 @@ def warm_startup_caches(db: Session) -> dict[str, Any]:
     _warm_http_entry(db, ("suppliers", "2026-12-15", "2026-12"), lambda s: _build_suppliers(s, date(2026, 12, 15), "2026-12"))
     _warm_http_entry(db, ("dq", "2026-12-15", "2026-12"), lambda s: _build_data_quality(s, date(2026, 12, 15), "2026-12"))
     _warm_http_entry(db, ("backtest", "2026-12-15"), lambda s: _build_backtest(s, "2026-12-15"))
+    _warm_http_entry(db, ("diff", "2026-12-14", "2026-12-15", "2026-12"), lambda s: _build_diff(s, date(2026, 12, 14), date(2026, 12, 15), "2026-12"))
+    _warm_http_entry(db, ("alloc_compare", "2026-12-15", "2026-12"), lambda s: _build_allocation_compare(s, date(2026, 12, 15), "2026-12"))
     _warm_http_entry(db, ("sim_json", SimulateRequest(as_of=date(2026, 12, 15), month="2026-12", approve_po_ids=["PO-4785"]).model_dump_json()), lambda s: _build_simulate(s, SimulateRequest(as_of=date(2026, 12, 15), month="2026-12", approve_po_ids=["PO-4785"])))
     return {"warmed_ms": round((pytime.perf_counter() - t0) * 1000, 1), "cache": readiness_cache.stats()}
 
@@ -435,6 +441,8 @@ def _build_dashboard(db: Session, as_of_d: date, month_s: str) -> dict[str, Any]
             products=sorted({x.fg_code for x in ls}),
             primary_blocker=blk,
             why_sentence=why,
+            safe_to_promise_date=res.safe_to_promise_by_order.get(so_id, (None, ""))[0],
+            safe_to_promise_note=res.safe_to_promise_by_order.get(so_id, (None, ""))[1],
         )
         for so_id, ag, ls, blk, why in res.order_groups
     ]
@@ -560,6 +568,8 @@ def _build_orders(db: Session, as_of_d: date, month_s: str, limit: int | None, o
             products=sorted({x.fg_code for x in ls}),
             primary_blocker=blk,
             why_sentence=why,
+            safe_to_promise_date=res.safe_to_promise_by_order.get(so_id, (None, ""))[0],
+            safe_to_promise_note=res.safe_to_promise_by_order.get(so_id, (None, ""))[1],
         ).model_dump()
         for so_id, ag, ls, blk, why in res.order_groups
     ]
@@ -606,6 +616,7 @@ async def get_order_detail(
             raise HTTPException(status_code=404, detail=f"Sales order {so_id} not found in {month_s} plan")
         oid, ag, ls, blk, why = match
         rel_actions = [_to_action_out(a).model_dump() for a in actions if so_id in a.affected_orders]
+        stp_d, stp_note = res.safe_to_promise_by_order.get(so_id, (None, ""))
         return {
             "as_of": as_of_d.isoformat(),
             "month": month_s,
@@ -617,6 +628,8 @@ async def get_order_detail(
             "metrics": _to_metrics(ag).model_dump(),
             "primary_blocker": blk,
             "why_sentence": why,
+            "safe_to_promise_date": stp_d.isoformat() if stp_d else None,
+            "safe_to_promise_note": stp_note,
             "lines": [_to_line_out(l, include_parts=True).model_dump() for l in ls],
             "actions": rel_actions,
         }
@@ -1278,4 +1291,194 @@ async def get_data_quality(
     month_s = _default_month(as_of_d, month)
     return await _async_cached_json(
         request, ("dq", as_of_d.isoformat(), month_s), lambda db: _build_data_quality(db, as_of_d, month_s)
+    )
+
+
+def _build_diff(db: Session, from_d: date, to_d: date, month_s: str) -> dict[str, Any]:
+    res_from, act_from, data_from = _get_eval(db, from_d, month_s, with_chase=True)
+    res_to, act_to, data_to = _get_eval(db, to_d, month_s, with_chase=True)
+
+    m_from = _to_metrics(res_from.totals)
+    m_to = _to_metrics(res_to.totals)
+    risk_delta = (
+        round(m_to.value_at_risk_inr - m_from.value_at_risk_inr, 2)
+        if (m_to.value_at_risk_inr is not None and m_from.value_at_risk_inr is not None)
+        else None
+    )
+
+    from_map = {a.action_id: a for a in act_from}
+    to_map = {a.action_id: a for a in act_to}
+    cleared = [
+        {"action_id": aid, "title": a.title, "units_unlocked": a.units_unlocked, "owner": a.owner}
+        for aid, a in from_map.items()
+        if aid not in to_map
+    ]
+    appeared = [
+        {"action_id": aid, "title": a.title, "units_unlocked": a.units_unlocked, "owner": a.owner}
+        for aid, a in to_map.items()
+        if aid not in from_map
+    ]
+
+    # Compare open POs between from_d and to_d using strictly each snapshot's state
+    pos_arrived_or_cleared = []
+    pos_slipped = []
+    for po_id, meta_f in sorted(res_from.po_state.items()):
+        v_name = data_from.vendors[meta_f["vendor_id"]].name if meta_f["vendor_id"] in data_from.vendors else meta_f["vendor_id"]
+        if po_id not in res_to.po_state:
+            pos_arrived_or_cleared.append(
+                {
+                    "po_id": po_id,
+                    "vendor_name": v_name,
+                    "promised_date": meta_f["promised_date"].isoformat(),
+                    "status": "Arrived & quality cleared",
+                }
+            )
+        else:
+            meta_t = res_to.po_state[po_id]
+            if not meta_f["is_approved"] and meta_t["is_approved"]:
+                pos_arrived_or_cleared.append(
+                    {
+                        "po_id": po_id,
+                        "vendor_name": v_name,
+                        "promised_date": meta_t["promised_date"].isoformat(),
+                        "status": "PO approved since prior date",
+                    }
+                )
+            elif from_d <= meta_t["promised_date"] < to_d and not meta_t["is_partly_received"]:
+                pos_slipped.append(
+                    {
+                        "po_id": po_id,
+                        "vendor_name": v_name,
+                        "promised_date": meta_t["promised_date"].isoformat(),
+                        "days_overdue": (to_d - meta_t["promised_date"]).days,
+                    }
+                )
+
+    top_actions_diff = []
+    for a in act_to[:5]:
+        prev_rank = from_map[a.action_id].rank if a.action_id in from_map else None
+        top_actions_diff.append(
+            {
+                "action_id": a.action_id,
+                "rank": a.rank,
+                "prev_rank": prev_rank,
+                "title": a.title,
+                "owner": a.owner,
+                "units_unlocked": a.units_unlocked,
+                "is_new": prev_rank is None,
+            }
+        )
+
+    return {
+        "from_as_of": from_d.isoformat(),
+        "to_as_of": to_d.isoformat(),
+        "month": month_s,
+        "from_metrics": m_from.model_dump(),
+        "to_metrics": m_to.model_dump(),
+        "score_delta_pts": round(m_to.expected_pct - m_from.expected_pct, 2),
+        "units_delta": round(m_to.expected_units - m_from.expected_units, 2),
+        "value_at_risk_delta_inr": risk_delta,
+        "pos_arrived_or_cleared": pos_arrived_or_cleared[:15],
+        "pos_slipped": sorted(pos_slipped, key=lambda x: -x["days_overdue"])[:15],
+        "blockers_cleared": cleared[:15],
+        "blockers_appeared": appeared[:15],
+        "new_top_actions": top_actions_diff,
+    }
+
+
+@router.get("/diff")
+async def get_as_of_diff(
+    request: Request,
+    from_as_of: str | None = Query(default=None),
+    to_as_of: str | None = Query(default=None),
+    month: str | None = Query(default=None),
+) -> Any:
+    to_d = _parse_as_of(to_as_of)
+    from_d = _parse_as_of(from_as_of) if from_as_of else (to_d - timedelta(days=1))
+    month_s = _default_month(to_d, month)
+    return await _async_cached_json(
+        request,
+        ("diff", from_d.isoformat(), to_d.isoformat(), month_s),
+        lambda db: _build_diff(db, from_d, to_d, month_s),
+    )
+
+
+def _build_allocation_compare(db: Session, as_of_d: date, month_s: str) -> dict[str, Any]:
+    res_due, _, data = _get_eval(db, as_of_d, month_s, with_chase=False)
+    res_val = evaluate_readiness(
+        data=data,
+        run_monte_carlo=False,
+        supplier_model=res_due.supplier_model,
+        allocation_policy="highest_value_first",
+    )
+
+    due_by_ord = {so_id: (ag, ls) for so_id, ag, ls, _, _ in res_due.order_groups}
+    val_by_ord = {so_id: (ag, ls) for so_id, ag, ls, _, _ in res_val.order_groups}
+
+    order_diffs = []
+    gained = 0
+    lost = 0
+    for so_id, (ag_d, ls_d) in due_by_ord.items():
+        ag_v, _ = val_by_ord[so_id]
+        du = round(ag_v.expected_units - ag_d.expected_units, 2)
+        if abs(du) >= 1.0:
+            if du > 0:
+                gained += 1
+            else:
+                lost += 1
+            order_diffs.append(
+                {
+                    "so_id": so_id,
+                    "customer_name": ls_d[0].customer_name,
+                    "due_date": ls_d[0].due_date.isoformat(),
+                    "due_first_units": ag_d.expected_units,
+                    "value_first_units": ag_v.expected_units,
+                    "delta_units": du,
+                    "value_delta_inr": (
+                        round((ag_d.value_at_risk_inr or 0.0) - (ag_v.value_at_risk_inr or 0.0), 2)
+                        if (ag_d.value_at_risk_inr is not None and ag_v.value_at_risk_inr is not None)
+                        else None
+                    ),
+                }
+            )
+    order_diffs.sort(key=lambda x: -abs(x["delta_units"]))
+
+    m_due = _to_metrics(res_due.totals)
+    m_val = _to_metrics(res_val.totals)
+    risk_saved = (
+        round((m_due.value_at_risk_inr or 0.0) - (m_val.value_at_risk_inr or 0.0), 2)
+        if (m_due.value_at_risk_inr is not None and m_val.value_at_risk_inr is not None)
+        else None
+    )
+    why = (
+        "Free warehouse stock is shared across products. 'Earliest due date first' protects on-time OTIF for urgent customer orders; "
+        "'Highest value first' redirects contested stock to higher-INR models, changing revenue at risk vs SLA due dates."
+    )
+    return {
+        "as_of": as_of_d.isoformat(),
+        "month": month_s,
+        "earliest_due_date": m_due.model_dump(),
+        "highest_value_first": m_val.model_dump(),
+        "delta_units": round(m_val.expected_units - m_due.expected_units, 2),
+        "delta_pct_pts": round(m_val.expected_pct - m_due.expected_pct, 2),
+        "risk_reduced_inr": risk_saved,
+        "orders_gained": gained,
+        "orders_lost": lost,
+        "order_diffs": order_diffs[:12],
+        "why_policy_matters": why,
+    }
+
+
+@router.get("/allocation-compare")
+async def get_allocation_compare(
+    request: Request,
+    as_of: str | None = Query(default=None),
+    month: str | None = Query(default=None),
+) -> Any:
+    as_of_d = _parse_as_of(as_of)
+    month_s = _default_month(as_of_d, month)
+    return await _async_cached_json(
+        request,
+        ("alloc_compare", as_of_d.isoformat(), month_s),
+        lambda db: _build_allocation_compare(db, as_of_d, month_s),
     )

@@ -66,6 +66,10 @@ export interface ChaseAction {
   rank_score: number;
   confidence: string;
   why_ranked: string;
+  po_qty?: number | null;
+  promised_date?: string | null;
+  days_past_promise?: number | null;
+  call_message?: string;
 }
 
 export interface DaySummary {
@@ -75,6 +79,8 @@ export interface DaySummary {
   line_count: number;
   primary_blocker: string;
   why_sentence: string;
+  safe_to_promise_date?: string | null;
+  safe_to_promise_note?: string;
 }
 
 export interface OrderSummary {
@@ -89,6 +95,8 @@ export interface OrderSummary {
   products: string[];
   primary_blocker: string;
   why_sentence: string;
+  safe_to_promise_date?: string | null;
+  safe_to_promise_note?: string;
 }
 
 export interface ProductSummary {
@@ -101,6 +109,8 @@ export interface ProductSummary {
   orders: string[];
   primary_blocker: string;
   why_sentence: string;
+  safe_to_promise_date?: string | null;
+  safe_to_promise_note?: string;
 }
 
 export interface DashboardResponse {

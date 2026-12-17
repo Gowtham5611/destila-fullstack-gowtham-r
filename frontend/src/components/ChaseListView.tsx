@@ -18,7 +18,18 @@ export function ChaseListView({ asOf, month, onSendToSim, onInspectOrder, onInsp
   const [typeFilter, setTypeFilter] = useState("");
   const [showAll, setShowAll] = useState(false);
   const [showMinor, setShowMinor] = useState(false);
-  const [groupMode, setGroupMode] = useState<"flat" | "vendor" | "part">("flat");
+  const [groupMode, setGroupMode] = useState<"flat" | "vendor" | "part" | "callsheet">("flat");
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [openMsgId, setOpenMsgId] = useState<string | null>(null);
+
+  const copyMsg = (a: ChaseAction) => {
+    const txt = a.call_message || `${a.title} — unlocks +${fmtUnits(a.units_unlocked)} units.`;
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(txt);
+    }
+    setCopiedId(a.action_id);
+    window.setTimeout(() => setCopiedId((prev) => (prev === a.action_id ? null : prev)), 2000);
+  };
 
   const query = useQuery({
     queryKey: ["actions", asOf, month],
@@ -150,20 +161,24 @@ export function ChaseListView({ asOf, month, onSendToSim, onInspectOrder, onInsp
             ))}
           </select>
 
-          <div className="flex rounded-xl border p-0.5" style={{ borderColor: "var(--border-hair)" }}>
-            {(["flat", "vendor", "part"] as const).map((gm) => (
+          <div className="flex flex-wrap rounded-xl border p-0.5" style={{ borderColor: "var(--border-hair)" }}>
+            {(["flat", "vendor", "part", "callsheet"] as const).map((gm) => (
               <button
                 key={gm}
                 type="button"
                 onClick={() => setGroupMode(gm)}
-                className="focus-ring min-h-[40px] rounded-lg px-3 py-1 text-xs font-semibold capitalize"
+                className="focus-ring min-h-[40px] rounded-lg px-3 py-1 text-xs font-semibold"
                 style={
                   groupMode === gm
                     ? { backgroundColor: "var(--bg-hero)", color: "var(--text-hero)" }
                     : { color: "var(--text-muted)" }
                 }
               >
-                {gm === "flat" ? "Ranked list" : `Group by ${gm}`}
+                {gm === "flat"
+                  ? "Ranked list"
+                  : gm === "callsheet"
+                  ? "Buyer call sheet"
+                  : `Group by ${gm}`}
               </button>
             ))}
           </div>
@@ -186,6 +201,74 @@ export function ChaseListView({ asOf, month, onSendToSim, onInspectOrder, onInsp
               title="No matching chase actions"
               body="No actions match the selected owner or type filter, or all remaining builds are already covered."
             />
+          </div>
+        ) : groupMode === "callsheet" ? (
+          <div className="mt-4 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm" style={{ color: "var(--text-muted)" }}>
+                Printable buyer priority call sheet grouped by owner. Copy deterministic supplier messages below (no invented facts).
+              </p>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="focus-ring min-h-[40px] rounded-xl px-3.5 py-1.5 text-xs font-semibold text-white no-print"
+                style={{ backgroundColor: "var(--accent)" }}
+              >
+                Print Buyer Call Sheet
+              </button>
+            </div>
+            {owners
+              .filter((o) => !ownerFilter || o === ownerFilter)
+              .map((ow) => {
+                const ownerItems = visibleBase.filter((a) => a.owner === ow);
+                if (ownerItems.length === 0) return null;
+                return (
+                  <div key={ow} className="surface-subtle rounded-xl border p-4 space-y-3" style={{ borderColor: "var(--border-hair)" }}>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-base font-bold">
+                        {ow}{" "}
+                        <span className="text-xs font-normal" style={{ color: "var(--text-muted)" }}>
+                          ({ownerItems[0].owner_role} · {ownerItems.length} priority action{ownerItems.length > 1 ? "s" : ""})
+                        </span>
+                      </div>
+                      <div className="text-sm font-bold tabular-nums" style={{ color: "var(--accent-text)" }}>
+                        +{fmtUnits(ownerItems.reduce((s, x) => s + x.units_unlocked, 0))} units
+                      </div>
+                    </div>
+                    <div className="space-y-2.5">
+                      {ownerItems.slice(0, 10).map((a, idx) => (
+                        <div key={a.action_id} className="surface-card rounded-lg p-3 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <span className="font-mono font-bold mr-2">#{idx + 1} (Global #{a.rank})</span>
+                              <span className="font-semibold">{a.title}</span>
+                              <div className="text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>
+                                {a.po_id ? `${a.po_id} · ` : ""}
+                                {a.po_qty ? `Qty ${fmtUnits(a.po_qty)} · ` : ""}
+                                {a.promised_date ? `Promised ${a.promised_date} (${a.days_past_promise ?? 0}d late) · ` : ""}
+                                Unlocks +{fmtUnits(a.units_unlocked)} units ({fmtInr(a.value_unlocked_inr)})
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => copyMsg(a)}
+                              className="focus-ring min-h-[36px] rounded-lg border px-3 py-1 text-xs font-semibold no-print"
+                              style={{ borderColor: "var(--accent)", color: "var(--accent-text)" }}
+                            >
+                              {copiedId === a.action_id ? "Copied!" : "Copy Message"}
+                            </button>
+                          </div>
+                          {a.call_message && (
+                            <pre className="whitespace-pre-wrap rounded-lg p-2.5 text-xs font-sans" style={{ backgroundColor: "var(--bg-surface-2)" }}>
+                              {a.call_message}
+                            </pre>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
           </div>
         ) : groupMode !== "flat" ? (
           <div className="mt-4 space-y-3">
@@ -240,6 +323,19 @@ export function ChaseListView({ asOf, month, onSendToSim, onInspectOrder, onInsp
                     Owner: <strong style={{ color: "var(--text-ink)" }}>{a.owner}</strong> ({a.owner_role}) · {a.days_stuck}d stuck
                   </div>
                   <div className="text-xs" style={{ color: "var(--text-muted)" }}>{a.why_ranked}</div>
+                  {a.call_message && (
+                    <div className="surface-card rounded-lg p-2.5 text-xs space-y-1.5">
+                      <div>{a.call_message}</div>
+                      <button
+                        type="button"
+                        onClick={() => copyMsg(a)}
+                        className="focus-ring min-h-[36px] rounded-lg border px-3 py-1 font-semibold"
+                        style={{ borderColor: "var(--border-hair)" }}
+                      >
+                        {copiedId === a.action_id ? "Copied message!" : "Copy Supplier / Owner Message"}
+                      </button>
+                    </div>
+                  )}
                   <button
                     type="button"
                     onClick={() => onSendToSim(a)}
@@ -331,14 +427,37 @@ export function ChaseListView({ asOf, month, onSendToSim, onInspectOrder, onInsp
                         {a.why_ranked}
                       </td>
                       <td className="py-3 text-right no-print">
-                        <button
-                          type="button"
-                          onClick={() => onSendToSim(a)}
-                          className="focus-ring min-h-[40px] rounded-lg border px-3 py-1 text-xs font-semibold"
-                          style={{ borderColor: "var(--accent)", color: "var(--accent-text)" }}
-                        >
-                          Simulate
-                        </button>
+                        <div className="flex justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setOpenMsgId((p) => (p === a.action_id ? null : a.action_id))}
+                            className="focus-ring min-h-[40px] rounded-lg border px-2.5 py-1 text-xs font-semibold"
+                            style={{ borderColor: "var(--border-hair)" }}
+                          >
+                            {openMsgId === a.action_id ? "Hide msg" : "Msg"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => copyMsg(a)}
+                            className="focus-ring min-h-[40px] rounded-lg border px-2.5 py-1 text-xs font-semibold"
+                            style={{ borderColor: "var(--border-hair)" }}
+                          >
+                            {copiedId === a.action_id ? "Copied!" : "Copy"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onSendToSim(a)}
+                            className="focus-ring min-h-[40px] rounded-lg border px-3 py-1 text-xs font-semibold"
+                            style={{ borderColor: "var(--accent)", color: "var(--accent-text)" }}
+                          >
+                            Simulate
+                          </button>
+                        </div>
+                        {openMsgId === a.action_id && a.call_message && (
+                          <div className="mt-2 surface-subtle rounded-lg p-2.5 text-left text-xs max-w-sm ml-auto">
+                            {a.call_message}
+                          </div>
+                        )}
                       </td>
                     </tr>
                   ))}

@@ -33,6 +33,10 @@ class ChaseAction:
     rank_score: float
     confidence: str
     why_ranked: str
+    po_qty: float | None = None
+    promised_date: date | None = None
+    days_past_promise: int | None = None
+    call_message: str = ""
 
 
 RECOVERABILITY = {
@@ -122,6 +126,13 @@ def compute_chase_list(
         if po and pol.rm_code not in rm_buyer:
             pinfo = data.people.get(po.buyer_id)
             rm_buyer[pol.rm_code] = (pinfo[0], pinfo[2]) if pinfo else ("Manish Gupta", "Purchase head")
+
+    po_qty_map: dict[str, float] = defaultdict(float)
+    po_prom_map: dict[str, date] = {}
+    for pol in data.purchase_order_lines:
+        po_qty_map[pol.po_id] += pol.qty
+        if pol.po_id not in po_prom_map or pol.promised_date < po_prom_map[pol.po_id]:
+            po_prom_map[pol.po_id] = pol.promised_date
 
     # Track affected lines per candidate id for fast incremental counterfactual evaluation
     lines_by_candidate: dict[str, dict[str, LineEval]] = defaultdict(dict)
@@ -337,6 +348,49 @@ def compute_chase_list(
             f"earliest build {meta['earliest_build_date']} (urgency {urgency:.2f}x, recoverability {recov:.2f})."
         )
 
+        po_id = meta["po_id"]
+        po_qty_val: float | None = round(po_qty_map[po_id], 2) if po_id and po_id in po_qty_map else None
+        prom_d: date | None = po_prom_map.get(po_id) if po_id else None
+        days_past_prom: int | None = max(0, (data.as_of - prom_d).days) if prom_d else None
+        orders_preview = ", ".join(orders_sorted[:4]) + (f" (+{len(orders_sorted) - 4} more)" if len(orders_sorted) > 4 else "")
+        v_disp = meta["vendor_name"] or "Supplier"
+        if atype == "Chase Vendor" and po_id:
+            msg = (
+                f"Hi {v_disp} team — Urgent check on {po_id} ({meta['rm_code']} · {meta['rm_name']}): "
+                f"PO qty {po_qty_val or 0:.0f}, promised {prom_d}, {days_past_prom or 0}d past promised date. "
+                f"Please share dispatch/AWB today — unlocks +{extra_units:.0f} units for {orders_preview}."
+            )
+        elif atype == "Approve PO" and po_id:
+            msg = (
+                f"Hi {meta['owner']} — Please approve draft {po_id} with {v_disp} ({meta['rm_code']} · {meta['rm_name']}, "
+                f"qty {po_qty_val or 0:.0f}, promised {prom_d}, stuck {meta['days_stuck']}d). "
+                f"Approving unlocks +{extra_units:.0f} units across {orders_preview}."
+            )
+        elif atype == "Clear IQC" and po_id:
+            msg = (
+                f"Hi {meta['owner']} — Please prioritize quality check on {po_id} from {v_disp} ({meta['rm_code']} · {meta['rm_name']}, "
+                f"PO qty {po_qty_val or 0:.0f}, {meta['days_stuck']}d in dock). "
+                f"Clearing unlocks +{extra_units:.0f} units across {orders_preview}."
+            )
+        elif atype == "Approve BOM":
+            msg = (
+                f"Hi {meta['owner']} — Please sign off pending BOM for {tkey} (waiting {meta['days_stuck']}d). "
+                f"Approval unlocks +{extra_units:.0f} planned units across {orders_preview}."
+            )
+        else:
+            uncovered_qty = sum(
+                p.shortfall_after_po
+                for ln in lines_by_candidate[cid].values()
+                for p in ln.parts
+                if p.rm_code == meta["rm_code"]
+            )
+            po_qty_val = round(uncovered_qty, 2) if uncovered_qty > 0 else po_qty_val
+            msg = (
+                f"Hi {meta['owner']} — Please raise PO for {meta['rm_code']} ({meta['rm_name']}): "
+                f"uncovered shortfall {uncovered_qty:.0f} units with no open PO. "
+                f"Covering unlocks +{extra_units:.0f} units across {orders_preview}."
+            )
+
         actions.append(
             ChaseAction(
                 action_id=cid,
@@ -346,7 +400,7 @@ def compute_chase_list(
                 target_key=tkey,
                 rm_code=meta["rm_code"],
                 rm_name=meta["rm_name"],
-                po_id=meta["po_id"],
+                po_id=po_id,
                 vendor_id=meta["vendor_id"],
                 vendor_name=meta["vendor_name"],
                 owner=meta["owner"],
@@ -363,6 +417,10 @@ def compute_chase_list(
                 rank_score=rank_score,
                 confidence=meta["confidence"],
                 why_ranked=why,
+                po_qty=po_qty_val,
+                promised_date=prom_d,
+                days_past_promise=days_past_prom,
+                call_message=msg,
             )
         )
 
