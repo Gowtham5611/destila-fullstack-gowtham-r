@@ -77,10 +77,14 @@ def _opt_num(val: str | None) -> float | None:
 
 def ingest_all(db: Session, data_dir: Path, force: bool = False) -> dict[str, int]:
     """Load and validate all factory CSV tables and bonus inbox into the database."""
-    if not force and db.query(Customer).count() > 0:
+    has_data = db.query(Customer).count() > 0
+    # Release PostgreSQL ACCESS SHARE lock from COUNT(*) before any DDL (drop_all/create_all)
+    db.commit()
+    if not force and has_data:
         return {"already_loaded": 1}
 
-    Base.metadata.drop_all(bind=db.get_bind())
+    if force or has_data:
+        Base.metadata.drop_all(bind=db.get_bind())
     Base.metadata.create_all(bind=db.get_bind())
 
     tables_dir = data_dir / "tables"

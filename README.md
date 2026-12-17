@@ -9,15 +9,18 @@ An end-to-end decision layer answering two daily factory questions with strict z
 ## 3-Step Run (`docker compose up`)
 
 ```bash
-# 1. Place factory CSVs at ./data/tables/*.csv and ./data/bonus/value_chain_inbox.csv
-#    (already excluded from git via .gitignore; mounted read-only into Docker)
+# 1. Place factory CSVs in ./data/ (excluded from git; mounted read-only into Docker):
+#      ./data/tables/*.csv  (14 ERP/factory tables)
+#      ./data/bonus/value_chain_inbox.csv
 
-# 2. Start PostgreSQL + FastAPI backend + React/Nginx UI (auto-seeds DB on first boot)
+# 2. Start PostgreSQL + Gunicorn API + React/Nginx UI (publishes ONLY host port 8080)
 docker compose up --build
+#    If port 8080 is busy on your machine, override APP_PORT:
+#      APP_PORT=8090 docker compose up --build
 
-# 3. Open the app & OpenAPI docs
-#    UI:      http://localhost:3000
-#    API/Doc: http://localhost:8000/docs
+# 3. Open the app (nginx proxies /api/* internally; backend 8000 & postgres 5432 stay internal)
+#    UI:      http://localhost:8080
+#    API/Doc: http://localhost:8080/docs
 ```
 
 ### Local Dev / Test Commands

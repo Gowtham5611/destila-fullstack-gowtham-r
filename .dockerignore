@@ -1,0 +1,11 @@
+.git
+data/
+**/.cache
+**/__pycache__
+**/.pytest_cache
+**/node_modules
+**/dist
+*.db
+*.zip
+docs/screens
+submission_template/08_code.zip
