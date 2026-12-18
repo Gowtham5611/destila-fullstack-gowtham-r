@@ -1,9 +1,6 @@
 from datetime import date, datetime
 
 import pytest
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-
 from app.db.models import (
     Base,
     DataQualityIssue,
@@ -15,6 +12,8 @@ from app.db.models import (
 )
 from app.ingest.loader import ingest_all
 from app.repositories.as_of_repo import AsOfRepository
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
 from tests.fixtures import get_active_data_dir, get_fixture_data_dir
 
 

@@ -1,5 +1,4 @@
 import pytest
-
 from tests.fixtures import HAS_REAL_DATA
 
 

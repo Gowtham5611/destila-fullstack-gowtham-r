@@ -1,9 +1,6 @@
 from datetime import date, datetime
 
 import pytest
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-
 from app.db.models import Base
 from app.engine.chase import compute_chase_list
 from app.engine.readiness import evaluate_readiness
@@ -21,6 +18,8 @@ from app.engine.types import (
 )
 from app.ingest.loader import ingest_all
 from app.repositories.as_of_repo import AsOfRepository
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
 from tests.fixtures import get_active_data_dir
 
 
