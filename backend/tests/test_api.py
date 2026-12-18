@@ -195,3 +195,22 @@ def test_start_now_and_same_truck_evidence(client):
     assert 0.0 <= ste["same_truck_share_pct"] <= 100.0
     assert ste["this_po_parts"] >= 1
     assert "part(s)" in ste["explanation"]
+
+
+def test_chase_confidence_and_affected_orders(client):
+    from app.engine.chase import _action_confidence
+
+    assert _action_confidence("Approve BOM", None, 0.85) == "High"
+    assert _action_confidence("Approve PO", 5, 0.90) == "High"
+    assert _action_confidence("Chase Vendor", 4, 0.70) == "Medium"
+    assert _action_confidence("Chase Vendor", 2, 0.70) == "Low"
+    assert _action_confidence("Raise PO", None, 0.50) == "Low"
+
+    acts = client.get("/api/actions?as_of=2026-12-15&month=2026-12").json()["actions"]
+    assert len(acts) > 0
+    for a in acts:
+        assert a["confidence"] in ("High", "Medium", "Low")
+        assert a["affected_orders_count"] == len(a["affected_orders"])
+        if a["action_type"] == "Raise PO":
+            assert a["confidence"] == "Low"
+

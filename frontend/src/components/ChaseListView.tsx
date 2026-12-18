@@ -80,11 +80,13 @@ export function ChaseListView({ asOf, month, expectedPct, onSendToSim, onInspect
   const exportCsv = () => {
     downloadCsv(
       `destila_chase_list_${month}_asof_${asOf}.csv`,
-      ["Rank", "Action", "Title", "Part", "PO", "Vendor", "Owner", "Days Stuck", "Units Unlocked", "Points", "INR Unlocked", "Why"],
+      ["Rank", "Action", "Title", "Confidence", "Other Orders Affected", "Part", "PO", "Vendor", "Owner", "Days Stuck", "Units Unlocked", "Points", "INR Unlocked", "Why"],
       filtered.map((a) => [
         a.rank,
         plainActionType(a.action_type),
         a.title,
+        a.confidence,
+        Math.max(0, a.affected_orders_count - 1),
         a.rm_code,
         a.po_id,
         a.vendor_name,
@@ -118,8 +120,16 @@ export function ChaseListView({ asOf, month, expectedPct, onSendToSim, onInspect
               )}
             </div>
             <p className="text-sm" style={{ color: "var(--text-muted)" }}>
-              Each action is tested by fixing that single blocker immediately (full outstanding qty clears quality check today), ranked by unlocked INR &times; urgency &times; likelihood of recovery. What-If differs when simulating custom date shifts, partial rejects, or joint PO changes.
+              Each action is tested by fixing that single blocker immediately (full outstanding qty clears quality check today), ranked by unlocked INR &times; urgency &times; likelihood of recovery.
             </p>
+            <details className="mt-1.5 text-xs" style={{ color: "var(--text-muted)" }}>
+              <summary className="cursor-pointer font-semibold" style={{ color: "var(--accent-text)" }}>
+                How is this calculated?
+              </summary>
+              <p className="mt-1 max-w-3xl">
+                Confidence (High / Medium / Low) is derived solely from the vendor&apos;s historical deliveries strictly before {asOf} and the action&apos;s recoverability weight (High: recoverability &ge; 0.85 with &ge; 5 historical deliveries, or internal BOM sign-off; Medium: recoverability &ge; 0.70 with &ge; 3 deliveries; Low: &lt; 3 historical deliveries or no PO raised yet). What-If differs when simulating custom date shifts, partial rejects, or joint PO changes.
+              </p>
+            </details>
           </div>
           <div className="flex flex-wrap items-center gap-2 no-print">
             <button
@@ -333,6 +343,32 @@ export function ChaseListView({ asOf, month, expectedPct, onSendToSim, onInspect
                   <div className="text-sm" style={{ color: "var(--text-muted)" }}>
                     Owner: <strong style={{ color: "var(--text-ink)" }}>{a.owner}</strong> ({a.owner_role}) · {a.days_stuck}d stuck
                   </div>
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span
+                      className="rounded-md px-2 py-0.5 font-semibold"
+                      style={{
+                        backgroundColor:
+                          a.confidence === "High"
+                            ? "var(--ok-bg)"
+                            : a.confidence === "Medium"
+                            ? "var(--warn-bg)"
+                            : "var(--danger-bg)",
+                        color:
+                          a.confidence === "High"
+                            ? "var(--ok)"
+                            : a.confidence === "Medium"
+                            ? "var(--warn)"
+                            : "var(--danger)",
+                      }}
+                    >
+                      Confidence: {a.confidence}
+                    </span>
+                    {a.affected_orders_count > 1 && (
+                      <span className="surface-card rounded-md px-2 py-0.5 font-medium" style={{ color: "var(--text-muted)" }}>
+                        Also affects {a.affected_orders_count - 1} other {a.affected_orders_count - 1 === 1 ? "order" : "orders"}
+                      </span>
+                    )}
+                  </div>
                   <div className="text-xs" style={{ color: "var(--text-muted)" }}>{a.why_ranked}</div>
                   {a.call_message && (
                     <div className="surface-card rounded-lg p-2.5 text-xs space-y-1.5">
@@ -381,14 +417,35 @@ export function ChaseListView({ asOf, month, expectedPct, onSendToSim, onInspect
                     <tr key={a.action_id}>
                       <td className="py-3 pr-3 font-mono font-bold">#{a.rank}</td>
                       <td className="py-3 pr-3">
-                        <span
-                          className="inline-block rounded-md px-2 py-0.5 text-sm font-semibold text-white"
-                          style={{ backgroundColor: "var(--bg-hero)" }}
-                        >
-                          {plainActionType(a.action_type)}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className="inline-block rounded-md px-2 py-0.5 text-sm font-semibold text-white"
+                            style={{ backgroundColor: "var(--bg-hero)" }}
+                          >
+                            {plainActionType(a.action_type)}
+                          </span>
+                          <span
+                            className="inline-block rounded-md px-2 py-0.5 text-xs font-semibold"
+                            style={{
+                              backgroundColor:
+                                a.confidence === "High"
+                                  ? "var(--ok-bg)"
+                                  : a.confidence === "Medium"
+                                  ? "var(--warn-bg)"
+                                  : "var(--danger-bg)",
+                              color:
+                                a.confidence === "High"
+                                  ? "var(--ok)"
+                                  : a.confidence === "Medium"
+                                  ? "var(--warn)"
+                                  : "var(--danger)",
+                            }}
+                          >
+                            Confidence: {a.confidence}
+                          </span>
+                        </div>
                         <div className="mt-1 font-medium">{a.title}</div>
-                        <div className="mt-1 flex flex-wrap gap-1">
+                        <div className="mt-1 flex flex-wrap items-center gap-1">
                           {a.affected_orders.slice(0, 4).map((so) => (
                             <button
                               key={so}
@@ -402,6 +459,14 @@ export function ChaseListView({ asOf, month, expectedPct, onSendToSim, onInspect
                           {a.affected_orders.length > 4 && (
                             <span className="text-sm" style={{ color: "var(--text-muted)" }}>
                               +{a.affected_orders.length - 4} more
+                            </span>
+                          )}
+                          {a.affected_orders_count > 1 && (
+                            <span
+                              className="surface-subtle rounded px-2 py-0.5 text-xs font-semibold"
+                              style={{ color: "var(--text-ink)" }}
+                            >
+                              Also affects {a.affected_orders_count - 1} other {a.affected_orders_count - 1 === 1 ? "order" : "orders"}
                             </span>
                           )}
                         </div>

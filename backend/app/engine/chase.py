@@ -48,6 +48,19 @@ RECOVERABILITY = {
 }
 
 
+def _action_confidence(action_type: str, vendor_history_count: int | None, recov: float) -> str:
+    """Derive High/Medium/Low confidence strictly from pre-as_of vendor history and recoverability."""
+    if action_type == "Approve BOM":
+        return "High"
+    if vendor_history_count is None:
+        return "Low"
+    if recov >= 0.85 and vendor_history_count >= 5:
+        return "High"
+    if recov >= 0.70 and vendor_history_count >= 3:
+        return "Medium"
+    return "Low"
+
+
 def _owner_with_role(data: EngineData, owner_name: str, default_role: str) -> tuple[str, str]:
     for _, (name, _, role) in data.people.items():
         if name == owner_name:
@@ -338,6 +351,11 @@ def compute_chase_list(
         days_to_build = max(0, (meta["earliest_build_date"] - data.as_of).days)
         urgency = round(1.0 + 1.0 / (1.0 + days_to_build / 5.0) + min(0.5, meta["days_stuck"] / 30.0), 3)
         recov = RECOVERABILITY.get(atype, 0.6)
+        v_id = meta["vendor_id"]
+        v_hist_count: int | None = (
+            model.vendor_stats[v_id].n_deliveries if v_id and v_id in model.vendor_stats else (0 if v_id else None)
+        )
+        action_conf = _action_confidence(atype, v_hist_count, recov)
         val_for_rank = val_unlocked if (val_unlocked is not None and val_unlocked > 0) else (extra_units * median_price)
         rank_score = round(val_for_rank * urgency * recov, 2)
 
@@ -415,7 +433,7 @@ def compute_chase_list(
                 urgency_weight=urgency,
                 recoverability=recov,
                 rank_score=rank_score,
-                confidence=meta["confidence"],
+                confidence=action_conf,
                 why_ranked=why,
                 po_qty=po_qty_val,
                 promised_date=prom_d,

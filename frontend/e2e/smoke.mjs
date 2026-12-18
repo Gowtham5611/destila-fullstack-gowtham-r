@@ -271,10 +271,16 @@ async function run() {
   // 2. Chase List tab (1440x900 light)
   await page.getByRole("button", { name: "What to Chase" }).first().click();
   await page.waitForSelector("text=What to chase first", { timeout: 15000 });
+  await page.waitForSelector("table >> text=Confidence:", { timeout: 10000 });
   await assertNoOverflow(page, "Chase 1440 light");
   await assertFontSizes(page, "Chase 1440 light");
   await saveShot(path.join(SCREENS_DIR, "02_chase_list.png"));
   await saveShot(path.join(SUB_SCREENS_DIR, "02_chase_list.png"));
+  const showAllBtn = page.locator("button", { hasText: /Show all \d+ actions/i });
+  if (await showAllBtn.count()) {
+    await showAllBtn.click();
+  }
+  await page.waitForSelector("table >> text=Also affects", { timeout: 10000 });
 
   // 3. Drill-Down Full 5-Click Path (P0-E2): Month -> Day -> Order -> Product -> Part -> PO -> Supplier
   await page.getByRole("button", { name: "Drill-Down" }).first().click();
