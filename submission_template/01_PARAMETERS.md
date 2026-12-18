@@ -1,4 +1,5 @@
 # Score Parameters & Methodology (`01_PARAMETERS.md`)
+*Updated: 20 Dec 2026*
 
 All readiness calculations are deterministic, strictly scoped to `as_of` (no future data leaks past the SQL repository layer), and reconcile identically across `Month = sum(Days) = sum(Orders) = sum(Products)`.
 
@@ -44,9 +45,9 @@ For each plan line $L = (\text{plan\_line\_id}, \text{build\_date}, \text{so\_id
 | `mc_runs` / `mc_seed` | `500` / `42` | Reproducible P10–P90 portfolio range with same-PO truck correlation (vectorized in NumPy) | Shared PO-level draw per trial across all lines sharing a `po_id` (verified equal across repeated calls) |
 | `safe_to_promise_threshold` | `0.90` (`90%`, horizon `0..90d`) | Reports earliest date each sales order reaches `>=90%` probability of 100% parts availability | Uses independent seeded Bernoulli IQC clearance mask (`mc_seed + 101`) per PO trial across days `0..90` |
 | `allocation_policy` | `earliest_due_date` (compare `highest_value_first`) | Deterministic free-stock sharing rule with zero double-counting | Compares readiness & INR risk under `earliest_due_date` vs `highest_value_first` via `/api/allocation-compare` |
-| `chase_ranking_score` | $\text{INR}_{\text{unlocked}} \times \text{urgency} \times \text{recoverability}$ | Prioritizes fast, high-value, near-term blockers over slow or low-impact issues | Incremental counterfactual delta on affected lines/parts (verified equal to full re-run in `test_counterfactual_incremental_equals_full_rerun`); recoverability: Clear IQC `0.95`, Approve PO `0.90`, Approve BOM `0.85`, Chase Vendor `0.70`, Raise PO `0.50` |
+| `chase_ranking_score` | $\text{INR}_{\text{unlocked}} \times \text{urgency} \times \text{recoverability}$ | Prioritizes fast, high-value, near-term blockers over slow or low-impact issues | Incremental counterfactual delta on affected lines/parts (verified equal to full re-run in `test_counterfactual_incremental_equals_full_rerun`); recoverability: Clear IQC `0.95`, Approve PO `0.90`, Approve BOM `0.85`, Chase Vendor `0.70`, Raise PO `0.50`; action Confidence (`High`/`Medium`/`Low`) derived strictly from pre-`as_of` vendor history count + recoverability |
 
-*Cache & engine parameter version: `PARAMS_VERSION = "v2.3"`.*
+*Cache & engine parameter version: `PARAMS_VERSION = "v2.5"`.*
 
 ---
 

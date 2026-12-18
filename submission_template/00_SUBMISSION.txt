@@ -1,22 +1,16 @@
-DESTILA TAKE-HOME SUBMISSION (Full Stack)
-Fill in your private details inside the git-ignored submission_private/00_SUBMISSION.txt copy before upload.
-
-Full name           : (Fill in private copy)
-Email               : (Fill in private copy)
-Phone               : (I will add)
-City                : (Fill in private copy)
-
-GitHub repo link    : https://github.com/Gowtham5611/destila-fullstack-gowtham-r (data/ excluded from git)
-Code                : submission_private/08_code.zip (built from clean HEAD; excludes data/, .env, node_modules/, .cache/, *.db)
-Video link          : (I will add)
-One command to run your app : docker compose up --build  (opens http://localhost:8080; use APP_PORT=8090 if 8080 is busy)
-Your November back-test result (one line) : As of 1 Nov, my out-of-sample v2 (calibrated on October only) predicted 47.6% vs 54.0% actual (-6.4 pts). The naive baseline was closer on the headline (55.1%) but worse by day and product (MAE 20.5 vs 18.8 and 33.6 vs 23.4).
-
+Full name: (Fill in private copy in submission_private/)
+Email: (Fill in private copy in submission_private/)
+Phone: (I will add)
+City: (Fill in private copy in submission_private/)
+Date: 20 Dec 2026
+GitHub repo link: https://github.com/Gowtham5611/destila-fullstack-gowtham-r
+Code: 08_code.zip
+Video link: (I will add, or the video file is in this folder)
+One command to run your app: docker compose up --build (open http://localhost:8080; use APP_PORT=8090 if 8080 is busy; put the dataset in ./data/)
+Your November back-test result (one line): As of 1 Nov, my out-of-sample v2 (calibrated on October only) predicted 47.6% vs 54.0% actual (-6.4 pts). The naive baseline was closer on the headline (55.1%) but worse by day and product (MAE 20.5 vs 18.8 and 33.6 vs 23.4).
 Hours spent (honest): (I will enter my own honest hours)
-AI tools used       : Claude - wrote and refined my prompts and did strict reviews of screenshots and results; Antigravity (confirm exact model name shown in the app) - built the code; ChatGPT - helped me understand the task and the first roadmap.
-Anything we should know (honest limits & next steps):
-- Back-test v1 is not fully out-of-sample: weekly Kanban replenishment and missing-snapshot GRN ledger fallback were added after seeing the initial Nov 1 test month; v2 (fitted strictly on October) and Dec 1 are the out-of-sample tests.
-- Naive baseline v0 had lower November monthly bias (+1.07 pts) because opposing line errors cancelled; line-level MAE remains large (34.97 pts in Nov v2, 18.63 pts in Dec v2).
-- Suppliers with 0 deliveries display "No history" and fall back to domestic/import lane averages in risk predictions.
-- Engine models material readiness, not finite factory floor machine/assembly line capacity or pre-GRN gate-entry inventory.
-- Verification & quality gates pass cleanly: ruff, mypy (0 errors in 23 files), pytest (37/37 locally with data/, 35 passed + 2 requires_data deselected in CI on invented fixtures), eslint, tsc, Vitest (4/4), Playwright (390-1920px, light/dark), and 100-VU load test (0.0% errors).
+AI tools used: Claude (wrote and refined my prompts, reviewed my screenshots and results), ChatGPT (helped me understand the task and the first plan), Antigravity (built the code).
+Anything we should know:
+- What I would do with more time: add a factory floor production-capacity limit, model the gate-entry step before booking in, and solve joint constraints across several blockers together.
+- Back-test honesty: v1 corrections (weekly Kanban replenishment and missing-snapshot GRN ledger fallback) were seen on November, so v2 (fitted strictly on October) is the out-of-sample result.
+- Video: submitted separately as 06_video.mp4 (or linked above).

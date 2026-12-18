@@ -1,5 +1,13 @@
 # Changelog — Destila Factory Readiness Intelligence
 
+## `v1.0.2` — Code Freeze, Single-Row Header, Chase Confidence & Clean Pack (`20 Dec 2026` submission)
+
+- **UI & Navigation Polish (`bd03fd4`)**: Removed the `"Bonus"` badge/word across the UI and README tab names (standardizing on `"Value Chain Inbox"`), fixed the desktop header (`>= 1280px`) onto one single non-wrapping row (`logo`, full search input placeholder, `as_of`, `plan`, quick dates, `Presenter`, `Tour`, `Theme`) with clean collapsed controls menu below `1280px`, and tightened mobile (`390×844`) header spacing for `0` horizontal overflow.
+- **Chase Action Confidence & Cross-Order Indicators (`c6e1773`)**: Derived per-action `Confidence` (`High` / `Medium` / `Low`) strictly from vendor delivery history before `as_of` and existing `RECOVERABILITY` weights (documented in Chase List `"How is this calculated?"`), displayed `"Also affects N other orders"` from the action-to-order mapping, bumped `PARAMS_VERSION = "v2.5"`, and added `test_chase_confidence_and_affected_orders`.
+- **Clean Submission Bundle (`20261220`)**: Synced all submission documents to `20 Dec 2026`, aligned `00_SUBMISSION.txt` and `04_AI_USAGE.md` verbatim with pack requirements, pruned `06_video` / helper files, verified `36/36` CI fixture tests (`2` `requires_data` deselected) and `38/38` local tests, and rebuilt `08_code.zip` from tagged `v1.0.2`.
+
+---
+
 ## `v1.0.1` — Final Polish, CEO Decision Views & CI Verification (`20 Dec 2026` submission)
 
 ### Repository Cleanup, Plain-English Copy & Cross-Screen Agreement (`P0`)

@@ -1,36 +1,58 @@
-# AI Usage & Engineering Log (`04_AI_USAGE.md`)
+# AI usage
 
-## AI Tools Used
-- **Claude**: wrote and refined my prompts and did strict reviews of screenshots and results.
-- **Antigravity** *(confirm exact model name shown in the app)*: built the code.
-- **ChatGPT**: helped me understand the task and the first roadmap.
+## Tools I used
+Claude: wrote and refined my prompts and gave strict reviews of my screenshots and results. ChatGPT: helped me understand the task and gave a first roadmap. Antigravity: built the code from my prompts.
 
-## How I Used AI & Authorship Split
-- The code was mostly AI-written, and directed, tested, and reviewed by me.
-- Exact split estimate: **[PLACEHOLDER: I will enter my own honest % AI-written vs % human-directed/reviewed breakdown here — no invented percentages]**.
+## My 3-5 most important prompts (copied exactly) and what came back
+1. Initial data audit, score engine, and full-stack build prompt:
+EXACT TEXT NOT AVAILABLE TO THE AGENT - I will paste it from my chat
 
-## Key Prompts I Used
-- **[PLACEHOLDER — Prompt 1: Data audit, ER diagram, anomaly counts & initial score design before coding]**
-- **[PLACEHOLDER — Prompt 2: Strict `as_of` zero-leakage architecture, counterfactual chase list & Value Chain Inbox]**
-- **[PLACEHOLDER — Prompt 3: Production hardening pass — performance profiling, correctness bugs, theme/mobile polish & load testing]**
-- **[PLACEHOLDER — Prompt 4: Honesty audit, Safe-to-Promise / call sheet differentiators, and GitHub Actions CI root-cause fix]**
+2. Performance profiling and hardening pass prompt:
+EXACT TEXT NOT AVAILABLE TO THE AGENT - I will paste it from my chat
 
-## Mistakes Found & Fixed During Development
+3. Release freeze and verification checklist prompt:
+```text
+Do not add features. Reply with ONE table covering every checklist item
+(A to M plus the final checks): Done / Not done / Needs my action, with
+the file or screen where it can be seen. Then: tag v1.0.1, update
+CHANGELOG.md and docs/RELEASE_CHECK.md with the real results, and make
+sure submission_private/.../08_code.zip is rebuilt from the FINAL commit
+and audited. Push, and confirm the Actions run on the final commit is
+green. Keep commands short and run nothing in the foreground for more than
+5 minutes.
+```
+Came back with the complete checklist table, tagged `v1.0.1` at commit `f6d1037` with green CI run `#9` (`57s`), updated `CHANGELOG.md` and `docs/RELEASE_CHECK.md`, and audited the `139`-file archive.
 
-These real issues were identified and resolved during testing, hardening, back-testing, and CI checks:
+4. Stuck-process triage and P0-only fast completion prompt:
+```text
+Stop what you are doing. Reply in 5 lines only:
+1) Which part (A to M) are you on?
+2) Which command is running right now, and for how long?
+3) What is it waiting for (approval, a hung process, a long test, CI)?
+4) What is already committed and pushed?
+5) What is left in P0?
 
-1. **Hung Back-Test and Data Trust tabs**: Re-computing supplier models, uncached Monte Carlo loops, and counterfactuals synchronously per request stalled Back-Test and Suppliers tabs. Fixed via vectorized NumPy draws, incremental delta counterfactuals (`test_counterfactual_incremental_equals_full_rerun`), pre-gzipped `SingleFlightCache`, startup cache warming, and frontend 10s timeouts with explicit Retry states.
-2. **November (`2026-11-01`) view showing December data**: Stale drill-down dates and explanations showed December dates when switching months. Fixed by deriving all views from one URL `(as_of, plan)` state (`useUrlState.ts`) and verifying via `test_nov1_and_dec1_never_show_future_dates_or_wrong_month_days`.
-3. **`"Ready"` badge shown next to a shortage reason**: Status badge thresholds previously diverged from line short reasons. Unified threshold derivation in `statusMeta` and enforced via `test_status_consistency_ready_never_paired_with_short_reason`.
-4. **Mixed `Cr` and `L` currency units in one sentence**: Standardized all money formatting on Indian grouping via one helper (`fmtInr` — always `Rs X Cr` at `>= 1 Cr`, `Rs Y L` below).
-5. **Inbox reconciled at the wrong date & double-counted across parts**: `value_chain_inbox.csv` is a fixed 15 Dec 2026 export (`518` rows), so comparing against `as_of=2026-11-01` and matching at day-granularity yielded `3,094` false mismatches, while summing row exposure double-counted multi-part shortages (`Rs 179.72 Cr` naive vs **`Rs 34.80 Cr`** deduplicated across `99` unique lines). Fixed reconciliation to always use `2026-12-15` and deduplicate by `(so_id, fg_code, build_date)`.
-6. **Invented supplier values for zero-delivery vendors**: Vendors with `0` deliveries previously displayed lane/global fallback metrics without clear separation. Updated API (`None`) and UI (`"No history"`) alongside a separate `"Assumed (Lane Avg)"` column (`test_suppliers_zero_deliveries_honest_none`).
-7. **Unverified timeline / post-cutoff disclosures in initial roadmap & `v1`**: Corrected unverified deadline/status assumptions in docs and explicitly labeled post-test-month `v1` heuristics (weekly Kanban replenishment for `10` zero-PO consumables and GRN/QC ledger fallback for `3` RMs missing from snapshots) as `not fully out-of-sample`.
-8. **CI failure after first push**: GitHub Actions run #1 failed in `Type-check with mypy` (`21` type errors across `6` files), and Linux clean-checkout testing without `data/` revealed `25` tests failing/erroring on missing CSVs. Fixed all `21` type errors cleanly (`0` issues in `23` files) and added invented fixtures under `backend/tests/fixtures/` so CI runs `35` real tests (while `2` full-dataset tests mark `requires_data` and deselect transparently in CI).
-9. **Other engineering catches**: Preserved `39` multi-batch keys (`325` rows) in `production_actuals.csv` (`0` exceed SO qty), added `[snapshot_date, as_of)` 6-day roll-forward, fixed PostgreSQL `ACCESS SHARE` vs `DROP TABLE` deadlock during cold Docker seed, and switched Safe-to-Promise QC checks from deterministic `qty * pass_rate` scaling to seeded Bernoulli pass/fail trials (`mc_seed + 101`).
+Then continue with P0 ONLY (parts A to F), nothing from P1 or P2. Rules to
+finish fast:
+- Run long commands in the background or with timeouts (docker build and
+  pytest: at most 5 minutes each). Use `docker compose up -d`, never in
+  the foreground.
+- Do not use `gh run watch`. Poll `gh run list --limit 3` every 30 seconds
+  for at most 5 minutes, then report the status.
+- If a command fails twice for the same reason, stop and tell me the exact
+  error instead of retrying.
+- Commit and push after each part (A, B, C, D, E, F).
+- Do not rebuild screenshots or run the fresh-clone Docker test until
+  parts A to E are pushed; do them once at the end.
+When P0 is pushed and CI is green, report and wait for my next message.
+```
+Came back with a 5-line diagnostic identifying a hung child handle in `smoke.mjs`, committed and pushed `b061c21`, `d9acff8`, `788b11c`, and `52e95a2` to pass CI (`50223671093`), and verified fresh-clone `docker compose up -d --build` in `85.8 s` on port `8080`.
 
-## Mistakes I Caught
-- **[PLACEHOLDER — I will describe the specific assumptions, UI inconsistencies, and edge-case bugs I caught while reviewing and testing the app myself]**
+## One time the AI was wrong, and how I caught it
+The agent reported the initial build and hardening as complete, but when I opened the app in my browser the Back-Test and Data Trust tabs kept showing "Loading..." and never finished. I caught it by clicking through every tab myself in a live session. Profiling in `docs/PERF.md` showed `GET /api/dashboard` (`19,149.6 ms` warm) and `GET /api/backtest` (`22,970.3 ms` cold / `15,768.8 ms` warm) were recomputing supplier models, Monte Carlo loops, and `42.99 s` chase evaluations per request. Adding incremental counterfactual deltas (`10.2 ms`), precomputed startup warming, and `SingleFlightCache` brought warm responses down to `11.0–38.1 ms`.
 
-## What I Would Do Differently Next Time
-- Enforce a schema, missing-snapshot, and zero-PO coverage check across all BOM materials on Minute 1 before writing allocation logic, and run Linux container CI gates (`ruff` + `mypy` + clean-checkout `pytest`) locally before the very first push.
+## Roughly how much was AI-written vs written or heavily edited by me
+Almost all code was written by Antigravity from my prompts; I wrote and edited the prompts, reviewed results and screenshots, tested the app in the browser and edited the documents (about __% AI-written).
+
+## What I would prompt differently next time
+Give the agent the exact submission rules up front; ask it to profile before optimising; ask for a Linux CI run in the first hour (`mypy` errors failed the first GitHub CI run); and ask it to open the app in a real browser and click every tab after each phase.

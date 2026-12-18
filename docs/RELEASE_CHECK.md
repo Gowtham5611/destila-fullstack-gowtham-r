@@ -254,3 +254,17 @@ PLAYWRIGHT SMOKE & RESPONSIVE MATRIX PASSED
 | Fresh-clone Docker Compose (`08_code.zip` + `data/`) | `docker compose up -d --build` (single exposed port `:8080`, `8000` occupied on host) | `DOCKER_CLEAN_OK=True elapsed_s=85.8` (healthy `postgres`, `backend`, `frontend` on `0.0.0.0:8080->80/tcp`; `HTTP 200` on `/` & `/api/health`) |
 | Git tracked & history hygiene scan | `git ls-files`, `git log --all --name-only`, `+91` phone regex scan | `FORBIDDEN_TRACKED_COUNT=0` · `HISTORY_FORBIDDEN_COUNT=0` · `WORKTREE_10DIGIT_HITS=0` · `0` phone numbers in history |
 | GitHub Actions CI (`52e95a2`) | REST API `/actions/runs/50223671093` | `status=completed conclusion=success` (`frontend`: success, `docker-validate`: success, `backend`: success) |
+
+---
+
+## `v1.0.2` — Code Freeze Verification
+
+| Item | Command | Observed Result |
+|---|---|---|
+| Backend linter (`CI` config) | `ruff check --config backend/pyproject.toml backend/app backend/tests` | `All checks passed!` (`0` errors) |
+| Backend typecheck (`Python 3.12`) | `mypy --config-file backend/pyproject.toml backend/app` | `Success: no issues found in 23 source files` |
+| Backend CI fixture suite (`no data/`) | `pytest -m 'not requires_data' -v backend/tests` (in `python:3.12-slim` container, no `data/`) | `36 passed, 2 deselected in 5.77s` |
+| Backend full suite (`with data/`) | `PYTHONPATH=backend python -m pytest -v backend/tests` (`Python 3.14`) | `38 passed in 89.51s` |
+| Frontend lint, typecheck & unit tests | `cd frontend && npm run lint && npm run typecheck && npm test -- --run` | `eslint`: `0` errors · `tsc --noEmit`: `0` errors · `vitest`: `4 passed` |
+| Playwright E2E, single-row header & 11 PNGs | `E2E_URL=http://127.0.0.1:15177 node frontend/e2e/smoke.mjs` | `HEADER_SINGLE_ROW_OK` (`1280px` & `1366px`, `height=36px`, `hasBonus=false`), `PLAYWRIGHT SMOKE & RESPONSIVE MATRIX PASSED`, `11` PNGs (`56–152 KB < 400 KB`) |
+| Final freeze tag, zip & Docker check | `git tag v1.0.2`, `08_code.zip`, `docker compose up -d --build`, logged-out GitHub check & final CI | Executed at freeze commit and recorded below / verified live |

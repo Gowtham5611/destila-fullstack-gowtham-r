@@ -1,4 +1,5 @@
 # Data Notes & Quality Audit (`02_DATA_NOTES.md`)
+*Updated: 20 Dec 2026*
 
 Every data anomaly discovered during our audit of `data/tables/*.csv` (14 tables) and `data/bonus/value_chain_inbox.csv` (518 rows) is documented below, surfaced visibly in the **Data Trust Center**, and reflected in the headline Data Confidence badge.
 

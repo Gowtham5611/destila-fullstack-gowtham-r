@@ -1,4 +1,5 @@
 # Back-Test & Out-of-Sample Calibration Report (`03_BACKTEST.md`)
+*Updated: 20 Dec 2026*
 
 All back-tests enforce strict zero-leakage at the SQL repository layer (`AsOfRepository`): no purchase order, approval, receipt, quality check, actual build, or inventory snapshot after `as_of` is visible to the model (`< as_of` for events, `<= as_of` for morning snapshots). Automated unit tests in `backend/tests/test_ingest_and_leakage.py` enforce this boundary.
 

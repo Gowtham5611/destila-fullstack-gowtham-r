@@ -159,7 +159,7 @@ flowchart LR
 | 10-second clarity & light/dark/mobile UI | `OverviewView.tsx` (16px body / 14px tables), `e2e/smoke.mjs` across 390–1920px |
 | Numbers agree (`month = days = orders = products`) | Single rollup `_aggregate_totals`, enforced by `test_reconciliation_across_all_ui_dates` |
 | One-command startup (`docker compose up`) | `docker-compose.yml` (`bootstrap.py` -> Gunicorn -> Nginx on single `APP_PORT`) |
-| Comprehensive automated tests | `backend/tests/*` (`37` local / `35` CI fixture tests), `frontend/src/test/App.test.tsx`, `e2e/smoke.mjs` |
+| Comprehensive automated tests | `backend/tests/*` (`38` local / `36` CI fixture tests), `frontend/src/test/App.test.tsx`, `e2e/smoke.mjs` |
 | Value Chain Inbox | `InboxView.tsx`, `GET /api/inbox`, `inbox_reconcile.py`, `test_inbox_value_not_double_counted_across_parts` |
 | Data problems surfaced (`Unknown` not `0`) | `TrustAndSuppliersView.tsx`, `GET /api/data-quality`, `loader.py`, `submission_template/02_DATA_NOTES.md` |
 
@@ -188,7 +188,7 @@ All numbers below are directly measured and recorded in [docs/RELEASE_CHECK.md](
 
 | Check | Measured Output |
 |---|---|
-| **Backend CI & Local Suite** | `ruff`: 0 errors · `mypy`: 0 issues in 23 files · Linux CI (`no data/`): **35 passed, 2 deselected** · Local (`with data/`): **37 passed in 111.03s** |
+| **Backend CI & Local Suite** | `ruff`: 0 errors · `mypy`: 0 issues in 23 files · Linux CI (`no data/`): **36 passed, 2 deselected** · Local (`with data/`): **38 passed in 89.51s** |
 | **Frontend & E2E Matrix** | `eslint`: 0 errors · `tsc --noEmit`: 0 errors · `vitest`: **4/4 passed** · Playwright (`390×844`, `768×1024`, `1366×768`, `1440×900`, `1920×1080`, light/dark/system, 5-click drilldown, 4-screen number agreement, 3-date screen reconciliation) |
 | **December Live Headline (`2026-12-15`)** | `Can build today`: **19.3%** (`4,877 / 25,250` u) · `Expected`: **31.7%** (`8,001 / 25,250` u, range **28.1%–34.9%**) · Dec plan at risk: **Rs 15.45 Cr** (`+800 u` Unknown price) |
 | **Back-Test (`2026-11-01` Nov Final)** | `v0` baseline: `55.06%` vs `53.99%` actual (`+1.07 pts` bias, Line MAE `41.70`) · `v1` (*not fully OOS*): `41.47%` (`-12.52 pts`, Line MAE `33.37`) · `v2` (Oct-calibrated OOS): `47.60%` (`-6.39 pts`, Day MAE **`18.80`** vs `20.54`, Prod MAE **`23.43`** vs `33.62`) |
