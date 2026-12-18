@@ -63,7 +63,7 @@ Open **http://localhost:8080** (or `http://localhost:8090`). Backend (`8000`) an
   <tr>
     <td width="50%">
       <img src="docs/screens/06_backtest.png" width="100%" alt="Back-Test view comparing November 1 and December 1 out-of-sample accuracy against naive baseline" />
-      <p align="center"><sub><b>Back-test</b> — Nov 1 &amp; Dec 1 baseline v0 vs risk model v1 vs out-of-sample calibrated v2</sub></p>
+      <p align="center"><sub><b>Back-test</b> — Nov 1 &amp; Dec 1 baseline vs risk model vs out-of-sample calibrated model</sub></p>
     </td>
     <td width="50%">
       <img src="docs/screens/07_trust_suppliers.png" width="100%" alt="Data Trust Center and Suppliers page showing audited anomalies, Model Card, and vendor delay statistics" />
@@ -72,11 +72,21 @@ Open **http://localhost:8080** (or `http://localhost:8090`). Backend (`8000`) an
   </tr>
   <tr>
     <td width="50%">
-      <img src="docs/screens/08_overview_dark.png" width="100%" alt="Destila Overview dashboard rendered in WCAG AA dark theme at 1440x900" />
+      <img src="docs/screens/08_start_now.png" width="100%" alt="January Start-Now procurement view ranking parts requiring immediate PO placement or approval" />
+      <p align="center"><sub><b>January start-now</b> — Overdue PO placements &amp; approvals ranked by value at risk</sub></p>
+    </td>
+    <td width="50%">
+      <img src="docs/screens/09_morning_brief.png" width="100%" alt="Print-ready Morning Brief one-pager answering both CEO questions with top actions and at-risk customers" />
+      <p align="center"><sub><b>Morning brief</b> — Both CEO questions, safe-to-promise orders &amp; top actions on one page</sub></p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="docs/screens/10_overview_dark.png" width="100%" alt="Destila Overview dashboard rendered in WCAG AA dark theme at 1440x900" />
       <p align="center"><sub><b>Overview (dark mode)</b> — Tokenized CSS light/dark/system theme with zero flash</sub></p>
     </td>
     <td width="50%" align="center">
-      <img src="docs/screens/09_mobile_overview.png" width="50%" alt="Mobile responsive overview screen at 390x844 showing stacked KPI cards and bottom navigation bar" />
+      <img src="docs/screens/11_mobile_overview.png" width="50%" alt="Mobile responsive overview screen at 390x844 showing stacked KPI cards and bottom navigation bar" />
       <p align="center"><sub><b>Mobile (390&times;844)</b> — Stacked KPI cards &amp; sticky bottom tab navigation</sub></p>
     </td>
   </tr>
@@ -149,7 +159,7 @@ flowchart LR
 | 10-second clarity & light/dark/mobile UI | `OverviewView.tsx` (16px body / 14px tables), `e2e/smoke.mjs` across 390–1920px |
 | Numbers agree (`month = days = orders = products`) | Single rollup `_aggregate_totals`, enforced by `test_reconciliation_across_all_ui_dates` |
 | One-command startup (`docker compose up`) | `docker-compose.yml` (`bootstrap.py` -> Gunicorn -> Nginx on single `APP_PORT`) |
-| Comprehensive automated tests | `backend/tests/*` (`34` local / `32` CI fixture tests), `frontend/src/test/App.test.tsx`, `e2e/smoke.mjs` |
+| Comprehensive automated tests | `backend/tests/*` (`37` local / `35` CI fixture tests), `frontend/src/test/App.test.tsx`, `e2e/smoke.mjs` |
 | Value Chain Inbox (bonus) | `InboxView.tsx`, `GET /api/inbox`, `inbox_reconcile.py`, `test_inbox_value_not_double_counted_across_parts` |
 | Data problems surfaced (`Unknown` not `0`) | `TrustAndSuppliersView.tsx`, `GET /api/data-quality`, `loader.py`, `submission_template/02_DATA_NOTES.md` |
 
@@ -178,8 +188,8 @@ All numbers below are directly measured and recorded in [docs/RELEASE_CHECK.md](
 
 | Check | Measured Output |
 |---|---|
-| **Backend CI & Local Suite** | `ruff`: 0 errors · `mypy`: 0 issues in 23 files · Linux CI (`no data/`): **32 passed, 2 skipped** (`89%` coverage) · Local (`with data/`): **34 passed in 47.31s** |
-| **Frontend & E2E Matrix** | `eslint`: 0 errors · `tsc --noEmit`: 0 errors · `vitest`: **4/4 passed** · Playwright (`390×844`, `768×1024`, `1366×768`, `1920×1080`, light/dark/system, 100% zoom, `body >= 16px`, `table >= 14px`, 0 overflow/errors) |
+| **Backend CI & Local Suite** | `ruff`: 0 errors · `mypy`: 0 issues in 23 files · Linux CI (`no data/`): **35 passed, 2 deselected** · Local (`with data/`): **37 passed in 111.03s** |
+| **Frontend & E2E Matrix** | `eslint`: 0 errors · `tsc --noEmit`: 0 errors · `vitest`: **4/4 passed** · Playwright (`390×844`, `768×1024`, `1366×768`, `1440×900`, `1920×1080`, light/dark/system, 5-click drilldown, 4-screen number agreement, 3-date screen reconciliation) |
 | **December Live Headline (`2026-12-15`)** | `Can build today`: **19.3%** (`4,877 / 25,250` u) · `Expected`: **31.7%** (`8,001 / 25,250` u, range **28.1%–34.9%**) · Dec plan at risk: **Rs 15.45 Cr** (`+800 u` Unknown price) |
 | **Back-Test (`2026-11-01` Nov Final)** | `v0` baseline: `55.06%` vs `53.99%` actual (`+1.07 pts` bias, Line MAE `41.70`) · `v1` (*not fully OOS*): `41.47%` (`-12.52 pts`, Line MAE `33.37`) · `v2` (Oct-calibrated OOS): `47.60%` (`-6.39 pts`, Day MAE **`18.80`** vs `20.54`, Prod MAE **`23.43`** vs `33.62`) |
 | **Back-Test (`2026-12-01` Dec 1–14)** | `v0` baseline: `57.84%` vs `32.58%` actual (`+25.26 pts`, Day MAE `25.19`) · `v1`: `29.25%` (Line MAE **`16.20`**, Day MAE **`6.45`**) · `v2` (Oct+Nov OOS): `33.27%` (**`+0.69 pts`** bias, Line MAE `18.63`) |
@@ -205,8 +215,9 @@ All numbers below are directly measured and recorded in [docs/RELEASE_CHECK.md](
 ## Connect
 
 - **GitHub**: https://github.com/Gowtham5611
-- **Email**: gowthamr.ai23@bmsce.ac.in
-- **USN**: 1BM23AI071
+- **Email**: gowthamt.ai23@bmsce.ac.in
+- **LinkedIn**: https://www.linkedin.com/in/gowtham-r-837a762a8/
+- **Portfolio**: https://portfolio-beige-psi-e8yfm0scgi.vercel.app/
 
 
 ---
