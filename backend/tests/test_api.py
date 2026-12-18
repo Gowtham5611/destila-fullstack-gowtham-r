@@ -1,13 +1,14 @@
 import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
 from app.api.routes import _EVAL_CACHE
 from app.db.models import Base
 from app.db.session import get_db
 from app.ingest.loader import ingest_all
 from app.main import app
-from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
 from tests.fixtures import HAS_REAL_DATA, get_active_data_dir
 
 
@@ -158,3 +159,40 @@ def test_part_e_differentiators(client):
     aj = alloc.json()
     assert aj["earliest_due_date"]["planned_units"] == aj["highest_value_first"]["planned_units"]
     assert len(aj["why_policy_matters"]) > 20
+
+
+def test_start_now_and_same_truck_evidence(client):
+    from datetime import date, timedelta
+
+    sn = client.get("/api/start-now?as_of=2026-12-15&month=2027-01")
+    assert sn.status_code == 200
+    sj = sn.json()
+    acts = client.get("/api/actions?as_of=2026-12-15&month=2027-01").json()["actions"]
+    acts_by_id = {a["action_id"]: a for a in acts}
+
+    as_of_d = date(2026, 12, 15)
+    assert sj["total_items"] == len(sj["items"])
+    for item in sj["items"]:
+        # 1. Order-by date math exactness
+        eb = date.fromisoformat(item["earliest_build_date"])
+        ob = date.fromisoformat(item["order_by_date"])
+        assert ob == eb - timedelta(days=item["effective_lead_days"])
+        assert item["is_overdue"] is (ob < as_of_d)
+        # 2. Honest low-data labeling
+        if not item["has_enough_history"]:
+            assert "Not enough history" in item["lead_time_display"]
+        # 3. Exact consistency with Chase List
+        assert item["action_id"] in acts_by_id
+        ca = acts_by_id[item["action_id"]]
+        assert item["units_unlocked"] == ca["units_unlocked"]
+        assert item["value_unlocked_inr"] == ca["value_unlocked_inr"]
+        assert item["owner"] == ca["owner"]
+
+    # Same-truck evidence on PO detail
+    po_id = "PO-5427" if HAS_REAL_DATA else "PO-F-OPEN"
+    po = client.get(f"/api/purchase-orders/{po_id}?as_of=2026-12-15&month=2026-12").json()
+    assert "same_truck_evidence" in po
+    ste = po["same_truck_evidence"]
+    assert 0.0 <= ste["same_truck_share_pct"] <= 100.0
+    assert ste["this_po_parts"] >= 1
+    assert "part(s)" in ste["explanation"]

@@ -70,3 +70,16 @@ All back-tests enforce strict zero-leakage at the SQL repository layer (`AsOfRep
 1. **Snapshot Omission (`RM-BKP-60`, `RM-ICH-0001`, `RM-MTB-75`)**: 3 active BOM RMs had zero rows in `inventory_snapshots.csv` despite `25,121` QC-passed receipts before Nov 1 (`27,414` by Dec 15).
 2. **Kanban Consumables (`RM-SCR-0408` + 9 others)**: Zero-PO VMI consumables replenished weekly in snapshots (`20k–60k`) rather than depleting on Day 3.
 3. **Pre-GRN Gate Arrivals (`84` Nov deliveries)**: Trucks physically at `gate_date < 2026-11-01` whose GRN posted Nov 1–3 (`SO-128`, `SO-144`); kept masked for zero-leakage correctness.
+
+---
+
+## 6. Out-of-Sample Experiment — PO Stage Calibration (Rejected Negative Result)
+
+Following Part K (strict single-change rule: fit ONLY on October+November for the December 1 test, never tune on December), we tested stage-specific calibration (`unapproved_conversion` for unapproved POs and `partly_received_boost` for partly received POs, fitted by grid search over `Oct+Nov` -> `unapproved_conversion = 0.80`, `partly_received_boost = 1.40`):
+
+| Window (`as_of = 2026-12-01`) | Month Bias | Line MAE | Day MAE | Product MAE |
+|---|---:|---:|---:|---:|
+| **v1 (Current model)** | -3.33 pts | **16.20 pts** | 6.45 pts | **15.02 pts** |
+| **Stage-calibrated candidate** | -2.04 pts | 17.16 pts | **6.15 pts** | 15.55 pts |
+
+**Decision: REJECTED.** Although Day MAE improved slightly (`6.15` vs `6.45`) and monthly bias narrowed (`-2.04` vs `-3.33`), **both Line MAE (`17.16 > 16.20`) and Product MAE (`15.55 > 15.02`) got worse out-of-sample**. Under the strict acceptance rule (improve line, day, and product error without hurting bias), we rejected the candidate, kept the existing `v1`/`v2` models untouched, and documented this negative result here.

@@ -1,9 +1,10 @@
 import { lazy, Suspense, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Moon, Search, SlidersHorizontal, Sun, Monitor, X } from "lucide-react";
+import { Moon, Search, SlidersHorizontal, Sun, Monitor, X, Presentation, HelpCircle } from "lucide-react";
 import { api } from "./api/client";
 import { OverviewView } from "./components/OverviewView";
 import { type DrillNode } from "./components/DrilldownView";
+import { GuidedTourModal } from "./components/GuidedTour";
 import {
   ErrorBoundary,
   ErrorRetryCard,
@@ -14,11 +15,17 @@ import { useTheme, type ThemePref } from "./hooks/useTheme";
 import { useUrlState, type TabKey } from "./hooks/useUrlState";
 import type { ChaseAction, DashboardResponse } from "./types/api";
 
+const MorningBriefView = lazy(() =>
+  import("./components/MorningBriefView").then((m) => ({ default: m.MorningBriefView }))
+);
 const DrilldownView = lazy(() =>
   import("./components/DrilldownView").then((m) => ({ default: m.DrilldownView }))
 );
 const ChaseListView = lazy(() =>
   import("./components/ChaseListView").then((m) => ({ default: m.ChaseListView }))
+);
+const StartNowView = lazy(() =>
+  import("./components/StartNowView").then((m) => ({ default: m.StartNowView }))
 );
 const SimulatorView = lazy(() =>
   import("./components/SimulatorView").then((m) => ({ default: m.SimulatorView }))
@@ -34,6 +41,9 @@ const TrustAndSuppliersView = lazy(() =>
     default: m.TrustAndSuppliersView,
   }))
 );
+const AboutView = lazy(() =>
+  import("./components/AboutView").then((m) => ({ default: m.AboutView }))
+);
 
 export function App() {
   const { asOf, month, tab, setAsOf, setMonth, setAsOfAndMonth, setTab } = useUrlState();
@@ -46,6 +56,15 @@ export function App() {
   const [globalQuery, setGlobalQuery] = useState("");
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+  const [presenterMode, setPresenterMode] = useState(false);
+  const [tourStep, setTourStep] = useState(0);
+  const [tourOpen, setTourOpen] = useState(() => {
+    try {
+      return typeof window !== "undefined" && !localStorage.getItem("destila-tour-seen");
+    } catch {
+      return false;
+    }
+  });
 
   // Reset stale drill-down day cleanly whenever month changes
   const effectiveDrillNode: DrillNode =
@@ -82,6 +101,11 @@ export function App() {
       void queryClient.prefetchQuery({
         queryKey: ["inbox", asOf, {}],
         queryFn: () => api.getInbox(asOf, {}),
+      });
+    } else if (t === "start_now") {
+      void queryClient.prefetchQuery({
+        queryKey: ["start-now", asOf, month],
+        queryFn: () => api.getStartNow(asOf, month),
       });
     }
   };
@@ -122,16 +146,19 @@ export function App() {
 
   const navItems: Array<{ key: TabKey; label: string; badge?: string }> = [
     { key: "overview", label: "Overview" },
+    { key: "morning_brief", label: "Morning Brief" },
     { key: "drilldown", label: "Drill-Down" },
     { key: "chase", label: "What to Chase" },
+    { key: "start_now", label: "Jan Start Now" },
     { key: "simulate", label: "What-If" },
     { key: "inbox", label: "Value Chain Inbox", badge: "Bonus" },
     { key: "backtest", label: "Back-Test" },
     { key: "trust", label: "Data Trust & Suppliers" },
+    { key: "about", label: "About" },
   ];
 
   return (
-    <div className="min-h-screen pb-20 md:pb-8">
+    <div className={`min-h-screen pb-20 md:pb-8 ${presenterMode ? "presenter-mode" : ""}`}>
       {/* Sticky Top Header */}
       <header
         className="sticky top-0 z-30 border-b backdrop-blur"
@@ -216,6 +243,37 @@ export function App() {
                 Today (Dec 15)
               </button>
             </div>
+
+            <button
+              type="button"
+              onClick={() => setPresenterMode((p) => !p)}
+              aria-pressed={presenterMode}
+              aria-label="Presenter mode"
+              title="Increase text size and hide secondary panels for screen sharing"
+              className="focus-ring surface-card min-h-[38px] inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold"
+              style={
+                presenterMode
+                  ? { backgroundColor: "var(--accent)", color: "#ffffff", borderColor: "var(--accent)" }
+                  : undefined
+              }
+            >
+              <Presentation className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{presenterMode ? "Presenting" : "Presenter"}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setTourStep(0);
+                setTourOpen(true);
+              }}
+              aria-label="Open 6-step tour"
+              title="6-step guided tour"
+              className="focus-ring surface-card min-h-[38px] inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold"
+            >
+              <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Tour</span>
+            </button>
 
             <button
               type="button"
@@ -422,6 +480,18 @@ export function App() {
                     setTrustSub("trust");
                     setTab("trust");
                   }}
+                  onGoBacktest={() => setTab("backtest")}
+                />
+              )}
+
+              {tab === "morning_brief" && (
+                <MorningBriefView
+                  dashboard={dashQuery.data}
+                  onInspectOrder={(soId) => {
+                    setDrillNode({ level: "order", soId });
+                    setTab("drilldown");
+                  }}
+                  onGoChase={() => setTab("chase")}
                 />
               )}
 
@@ -439,7 +509,24 @@ export function App() {
                 <ChaseListView
                   asOf={asOf}
                   month={month}
+                  expectedPct={dashQuery.data.metrics.expected_pct}
                   onSendToSim={handleSendToSim}
+                  onInspectOrder={(soId) => {
+                    setDrillNode({ level: "order", soId });
+                    setTab("drilldown");
+                  }}
+                  onInspectPo={(poId) => {
+                    setDrillNode({ level: "po", poId });
+                    setTab("drilldown");
+                  }}
+                />
+              )}
+
+              {tab === "start_now" && (
+                <StartNowView
+                  asOf={asOf}
+                  month={month}
+                  onUseJanDefaults={() => setAsOfAndMonth("2026-12-15", "2027-01")}
                   onInspectOrder={(soId) => {
                     setDrillNode({ level: "order", soId });
                     setTab("drilldown");
@@ -481,6 +568,13 @@ export function App() {
               {tab === "trust" && (
                 <TrustAndSuppliersView asOf={asOf} month={month} initialSub={trustSub} />
               )}
+
+              {tab === "about" && (
+                <AboutView
+                  onNavigateTab={(t) => setTab(t)}
+                  onStartTour={() => setTourOpen(true)}
+                />
+              )}
             </Suspense>
           )}
         </ErrorBoundary>
@@ -517,7 +611,7 @@ export function App() {
           onClick={() => setMobileMoreOpen((m) => !m)}
           className="focus-ring min-h-[52px] text-xs font-semibold flex items-center justify-center"
           style={{
-            color: ["drilldown", "simulate", "backtest", "trust"].includes(tab)
+            color: ["morning_brief", "drilldown", "start_now", "simulate", "backtest", "trust", "about"].includes(tab)
               ? "var(--accent-text)"
               : "var(--text-muted)",
           }}
@@ -538,10 +632,13 @@ export function App() {
             </div>
             {(
               [
+                { key: "morning_brief", label: "Morning Brief (CEO One-Pager)" },
                 { key: "drilldown", label: "Drill-Down (Day / Order / Part / PO)" },
+                { key: "start_now", label: "Jan Start Now (Procurement Lead Times)" },
                 { key: "simulate", label: "What-If Simulator" },
                 { key: "backtest", label: "Back-Test & Calibration" },
                 { key: "trust", label: "Data Trust & Suppliers" },
+                { key: "about", label: "About This Build & Requirements" },
               ] as Array<{ key: TabKey; label: string }>
             ).map((item) => (
               <button
@@ -558,6 +655,22 @@ export function App() {
             ))}
           </div>
         </div>
+      )}
+
+      {tourOpen && (
+        <GuidedTourModal
+          stepIndex={tourStep}
+          onStepChange={setTourStep}
+          onClose={() => {
+            try {
+              localStorage.setItem("destila-tour-seen", "1");
+            } catch {
+              // ignore storage errors
+            }
+            setTourOpen(false);
+          }}
+          onGoTab={(t) => setTab(t)}
+        />
       )}
     </div>
   );

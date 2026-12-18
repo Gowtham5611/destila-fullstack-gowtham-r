@@ -483,6 +483,19 @@ export function DrilldownView({ asOf, month, dashboard, node, onNavigate }: Prop
             </div>
           </div>
 
+          {query.data.same_truck_evidence && (
+            <div
+              data-testid="same-truck-evidence"
+              className="surface-subtle rounded-xl border p-3.5 text-sm"
+              style={{ borderColor: "var(--border-hair)" }}
+            >
+              <div className="text-xs font-bold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
+                Same-Truck Delivery Evidence (Historical POs Before {asOf})
+              </div>
+              <p className="mt-1">{query.data.same_truck_evidence.explanation}</p>
+            </div>
+          )}
+
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead className="border-b text-sm uppercase" style={{ borderColor: "var(--border-hair)", color: "var(--text-muted)" }}>

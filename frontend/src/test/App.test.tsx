@@ -134,6 +134,20 @@ describe("Formatters, StatusBadge, Contrast & App Smoke Tests", () => {
 
   it("renders headline readiness numbers, top chase item, and theme toggle", async () => {
     globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
+      if (url.includes("/backtest")) {
+        return {
+          ok: true,
+          json: async () => ({
+            windows: {
+              "2026-11": {
+                v2_out_of_sample: {
+                  headline: { predicted_pct: 47.6, actual_pct: 54.0 },
+                },
+              },
+            },
+          }),
+        } as any;
+      }
       if (url.includes("/diff")) {
         return {
           ok: true,

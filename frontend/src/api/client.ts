@@ -95,4 +95,9 @@ export const api = {
     fetchJson<any>(
       `${BASE}/allocation-compare?as_of=${encodeURIComponent(asOf)}&month=${encodeURIComponent(month)}`
     ),
+
+  getStartNow: (asOf: string, month: string) =>
+    fetchJson<any>(
+      `${BASE}/start-now?as_of=${encodeURIComponent(asOf)}&month=${encodeURIComponent(month)}`
+    ),
 };

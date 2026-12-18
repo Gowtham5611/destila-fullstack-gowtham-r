@@ -2,21 +2,27 @@ import { useCallback, useEffect, useState } from "react";
 
 export type TabKey =
   | "overview"
+  | "morning_brief"
   | "drilldown"
   | "chase"
+  | "start_now"
   | "simulate"
   | "inbox"
   | "backtest"
-  | "trust";
+  | "trust"
+  | "about";
 
 const VALID_TABS = new Set<TabKey>([
   "overview",
+  "morning_brief",
   "drilldown",
   "chase",
+  "start_now",
   "simulate",
   "inbox",
   "backtest",
   "trust",
+  "about",
 ]);
 
 function readFromUrl(): { asOf: string; month: string; tab: TabKey } {

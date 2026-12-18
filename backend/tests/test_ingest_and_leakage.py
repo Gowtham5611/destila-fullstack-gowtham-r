@@ -1,6 +1,9 @@
 from datetime import date, datetime
 
 import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
 from app.db.models import (
     Base,
     DataQualityIssue,
@@ -12,8 +15,6 @@ from app.db.models import (
 )
 from app.ingest.loader import ingest_all
 from app.repositories.as_of_repo import AsOfRepository
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
 from tests.fixtures import get_active_data_dir, get_fixture_data_dir
 
 
@@ -122,3 +123,18 @@ def test_missing_snapshot_before_oct5_is_unknown(db_session):
     assert bundle.has_snapshot is False
     assert bundle.snapshot_date is None
     assert bundle.inventory_rows == []
+
+
+def test_lead_time_p90_ignores_future_receipts(db_session):
+    from app.engine.supplier_model import build_supplier_model
+    from app.engine.types import ScoreParameters, bundle_to_engine_data
+
+    repo = AsOfRepository(db_session)
+    # Earlier as_of (2026-10-05) has fewer receipts than 2026-12-15; no future receipts may leak into lead time
+    d_early = bundle_to_engine_data(repo.get_snapshot_bundle(date(2026, 10, 5), "2026-10"), "2026-10")
+    sm_early = build_supplier_model(d_early, ScoreParameters())
+    assert all(r.grn_date < date(2026, 10, 5) for r in d_early.receipts)
+    # Every vendor with <5 deliveries before Oct 5 must NOT have p90_usable_lead_days filled from later deliveries
+    for vs in sm_early.vendor_stats.values():
+        if vs.n_deliveries < 5:
+            assert vs.p90_usable_lead_days is None

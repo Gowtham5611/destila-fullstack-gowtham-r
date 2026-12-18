@@ -185,7 +185,7 @@ export function SimulatorView({ asOf, month, dashboard, presetAction, onClearPre
               <div className="text-xs font-semibold uppercase" style={{ color: "var(--text-muted)" }}>
                 Baseline ({month})
               </div>
-              <div className="mt-0.5 text-2xl font-bold tabular-nums">
+              <div data-testid="sim-baseline-pct" className="mt-0.5 text-2xl font-bold tabular-nums">
                 {fmtPct(simQuery.data.baseline.expected_pct)}
               </div>
               <div className="text-xs tabular-nums" style={{ color: "var(--text-muted)" }}>

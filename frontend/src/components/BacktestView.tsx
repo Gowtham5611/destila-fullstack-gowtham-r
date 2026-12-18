@@ -283,7 +283,7 @@ export function BacktestView({ asOf }: { asOf: string }) {
           </table>
         </div>
         <p className="text-sm" style={{ color: "var(--text-muted)" }}>
-          <strong>Why the November 60–80% bucket dipped (24.4% in v1, 31.1% in v2):</strong> It contains <code>n=17</code> (v1) to <code>n=31</code> (v2) lines dominated by orders like <code>SO-143</code> (pred 67.5%, actual 0%) and <code>SO-145</code> (pred 71.8%, actual 7.0%), where materials arrived on time enough for ~70% readiness but assembly-line sequencing/capacity held them on the floor. In December (<code>n=6</code>), the 60–80% bucket achieved <strong>70.0% actual vs 68.4% predicted</strong>.
+          <strong>Why the November 60–80% bucket dipped (24.4% uncalibrated, 31.1% October-calibrated):</strong> It contains <code>n=17</code> (Risk model) to <code>n=31</code> (Oct-calibrated) lines dominated by orders like <code>SO-143</code> (pred 67.5%, actual 0%) and <code>SO-145</code> (pred 71.8%, actual 7.0%), where materials arrived on time enough for ~70% readiness but assembly-line sequencing/capacity held them on the floor. In December (<code>n=6</code>), the 60–80% bucket achieved <strong>70.0% actual vs 68.4% predicted</strong>.
         </p>
       </div>
     </div>

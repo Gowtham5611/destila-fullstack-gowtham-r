@@ -353,6 +353,7 @@ def warm_startup_caches(db: Session) -> dict[str, Any]:
     _warm_http_entry(db, ("backtest", "2026-12-15"), lambda s: _build_backtest(s, "2026-12-15"))
     _warm_http_entry(db, ("diff", "2026-12-14", "2026-12-15", "2026-12"), lambda s: _build_diff(s, date(2026, 12, 14), date(2026, 12, 15), "2026-12"))
     _warm_http_entry(db, ("alloc_compare", "2026-12-15", "2026-12"), lambda s: _build_allocation_compare(s, date(2026, 12, 15), "2026-12"))
+    _warm_http_entry(db, ("start_now", "2026-12-15", "2027-01"), lambda s: _build_start_now(s, date(2026, 12, 15), "2027-01"))
     _warm_http_entry(db, ("sim_json", SimulateRequest(as_of=date(2026, 12, 15), month="2026-12", approve_po_ids=["PO-4785"]).model_dump_json()), lambda s: _build_simulate(s, SimulateRequest(as_of=date(2026, 12, 15), month="2026-12", approve_po_ids=["PO-4785"])))
     return {"warmed_ms": round((pytime.perf_counter() - t0) * 1000, 1), "cache": readiness_cache.stats()}
 
@@ -857,6 +858,9 @@ async def get_po_detail(
                 }
             )
 
+        sm = res.supplier_model
+        distinct_lines = len(lines)
+        distinct_parts = len({pl.rm_code for pl in lines})
         return {
             "as_of": as_of_d.isoformat(),
             "po_id": po.po_id,
@@ -876,6 +880,19 @@ async def get_po_detail(
             "approved_at": po.approved_at.isoformat() if po.approved_at else None,
             "status": po.status,
             "currency": po.currency,
+            "same_truck_evidence": {
+                "multi_line_pos_received": sm.multi_line_pos_received,
+                "same_day_multi_line_pos": sm.same_day_multi_line_pos,
+                "same_truck_share_pct": sm.same_truck_share_pct,
+                "this_po_lines": distinct_lines,
+                "this_po_parts": distinct_parts,
+                "explanation": (
+                    f"Before {as_of_d}, {sm.same_day_multi_line_pos} of {sm.multi_line_pos_received} multi-line POs "
+                    f"({sm.same_truck_share_pct:.1f}%) had all lines booked at the warehouse on the same day. "
+                    f"Our readiness simulation models all {distinct_parts} part(s) on {po.po_id} sharing one truck — "
+                    f"if this truck is late, {distinct_parts} part(s) slip together."
+                ),
+            },
             "lines": line_details,
         }
 
@@ -1498,4 +1515,108 @@ async def get_allocation_compare(
         request,
         ("alloc_compare", as_of_d.isoformat(), month_s),
         lambda db: _build_allocation_compare(db, as_of_d, month_s),
+    )
+
+
+def _build_start_now(db: Session, as_of_d: date, month_s: str) -> dict[str, Any]:
+    """Parts in plan month needing PO placement or approval now, using exact Chase actions & pre-as_of vendor lead times."""
+    res, actions, data = _get_eval(db, as_of_d, month_s, with_chase=True)
+    sm = res.supplier_model
+
+    # Latest known vendor per RM strictly from POs created before as_of
+    rm_latest_vendor: dict[str, tuple[date, str]] = {}
+    for pol in data.purchase_order_lines:
+        po = data.purchase_orders.get(pol.po_id)
+        if not po:
+            continue
+        cdate = po.created_at.date()
+        prev = rm_latest_vendor.get(pol.rm_code)
+        if prev is None or cdate > prev[0]:
+            rm_latest_vendor[pol.rm_code] = (cdate, po.vendor_id)
+
+    items: list[dict[str, Any]] = []
+    for act in actions:
+        if act.action_type not in ("Raise PO", "Approve PO"):
+            continue
+        vid = act.vendor_id or (rm_latest_vendor[act.rm_code][1] if act.rm_code and act.rm_code in rm_latest_vendor else None)
+        vs = sm.vendor_stats.get(vid) if vid else None
+        route = vs.lane if vs else "Domestic"
+        v_name = vs.name if vs else (act.vendor_name or "Unassigned vendor")
+        has_enough = bool(vs is not None and vs.n_deliveries >= 5 and vs.p90_usable_lead_days is not None)
+        assumed_lead = max(1, int(round(sm.lane_p90_lead_days.get(route, sm.global_p90_lead_days))))
+        vendor_lead = (
+            max(1, int(round(vs.p90_usable_lead_days)))
+            if (has_enough and vs is not None and vs.p90_usable_lead_days is not None)
+            else None
+        )
+        effective_lead = vendor_lead if vendor_lead is not None else assumed_lead
+        order_by_d = act.earliest_build_date - timedelta(days=effective_lead)
+        days_overdue = max(0, (as_of_d - order_by_d).days)
+        items.append(
+            {
+                "action_id": act.action_id,
+                "action_type": act.action_type,
+                "blocker_label": "No open PO (Raise PO)" if act.action_type == "Raise PO" else f"Draft PO awaiting approval ({act.po_id})",
+                "rm_code": act.rm_code,
+                "rm_name": act.rm_name,
+                "po_id": act.po_id,
+                "vendor_id": vid,
+                "vendor_name": v_name,
+                "route": route,
+                "owner": act.owner,
+                "owner_role": act.owner_role,
+                "earliest_build_date": act.earliest_build_date.isoformat(),
+                "has_enough_history": has_enough,
+                "n_deliveries": vs.n_deliveries if vs else 0,
+                "vendor_lead_days": vendor_lead,
+                "assumed_lead_days": assumed_lead,
+                "effective_lead_days": effective_lead,
+                "lead_time_display": (
+                    f"{vendor_lead}d (9 in 10 max from {vs.n_deliveries} deliveries)"
+                    if (has_enough and vs is not None and vendor_lead is not None)
+                    else f"Not enough history · Assumed {route} route avg ({assumed_lead}d)"
+                ),
+                "order_by_date": order_by_d.isoformat(),
+                "is_overdue": order_by_d < as_of_d,
+                "days_overdue": days_overdue,
+                "units_unlocked": act.units_unlocked,
+                "value_unlocked_inr": act.value_unlocked_inr,
+                "affected_orders": act.affected_orders,
+                "title": act.title,
+            }
+        )
+
+    items.sort(
+        key=lambda x: (
+            -(x["value_unlocked_inr"] if x["value_unlocked_inr"] is not None else -1.0),
+            -x["units_unlocked"],
+            -x["days_overdue"],
+            x["order_by_date"],
+        )
+    )
+    overdue_cnt = sum(1 for x in items if x["is_overdue"])
+    overdue_val = round(sum((x["value_unlocked_inr"] or 0.0) for x in items if x["is_overdue"]), 2)
+    return {
+        "as_of": as_of_d.isoformat(),
+        "month": month_s,
+        "headline_metrics": _to_metrics(res.totals).model_dump(),
+        "total_items": len(items),
+        "overdue_count": overdue_cnt,
+        "overdue_value_inr": overdue_val,
+        "items": items,
+    }
+
+
+@router.get("/start-now")
+async def get_start_now(
+    request: Request,
+    as_of: str | None = Query(default=None),
+    month: str | None = Query(default=None),
+) -> Any:
+    as_of_d = _parse_as_of(as_of)
+    month_s = _default_month(as_of_d, month)
+    return await _async_cached_json(
+        request,
+        ("start_now", as_of_d.isoformat(), month_s),
+        lambda db: _build_start_now(db, as_of_d, month_s),
     )

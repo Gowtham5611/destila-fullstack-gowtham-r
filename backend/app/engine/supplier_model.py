@@ -27,6 +27,7 @@ class VendorStats:
     qty_passed: float
     raw_pass_rate: float | None
     shrunk_pass_rate: float
+    p90_usable_lead_days: float | None = None
 
 
 @dataclass
@@ -43,6 +44,11 @@ class SupplierModel:
     lane_p75: dict[str, float]
     lane_median_delay: dict[str, float] = field(default_factory=dict)
     lane_pass_rate: dict[str, float] = field(default_factory=dict)
+    lane_p90_lead_days: dict[str, float] = field(default_factory=dict)
+    global_p90_lead_days: float = 14.0
+    multi_line_pos_received: int = 0
+    same_day_multi_line_pos: int = 0
+    same_truck_share_pct: float = 0.0
     _po_prob_cache: dict[tuple, float] = field(default_factory=dict, repr=False)
     _iqc_prob_cache: dict[tuple[date, date], float] = field(default_factory=dict, repr=False)
 
@@ -244,13 +250,17 @@ def build_supplier_model(data: EngineData, params: ScoreParameters) -> SupplierM
     pol_by_id = {pl.po_line_id: pl for pl in data.purchase_order_lines}
     v_delays: dict[str, list[int]] = defaultdict(list)
     v_grn_delays: dict[str, list[int]] = defaultdict(list)
+    v_lead_days: dict[str, list[int]] = defaultdict(list)
     l_delays: dict[str, list[int]] = defaultdict(list)
+    l_lead_days: dict[str, list[int]] = defaultdict(list)
     g_delays: list[int] = []
+    g_lead_days: list[int] = []
     iqc_lags: list[int] = []
     v_checked: dict[str, float] = defaultdict(float)
     v_passed: dict[str, float] = defaultdict(float)
     l_checked: dict[str, float] = defaultdict(float)
     l_passed: dict[str, float] = defaultdict(float)
+    po_line_grns: dict[str, dict[str, set[date]]] = defaultdict(lambda: defaultdict(set))
 
     for rec in data.receipts:
         pol = pol_by_id.get(rec.po_line_id)
@@ -262,6 +272,7 @@ def build_supplier_model(data: EngineData, params: ScoreParameters) -> SupplierM
         vendor = data.vendors.get(po.vendor_id)
         lane = vendor.lane if vendor else "Domestic"
         v_grn_delays[po.vendor_id].append((rec.grn_date - pol.promised_date).days)
+        po_line_grns[po.po_id][pol.po_line_id].add(rec.grn_date)
 
         qc = data.quality_checks.get(rec.receipt_id)
         if qc is None:
@@ -269,11 +280,15 @@ def build_supplier_model(data: EngineData, params: ScoreParameters) -> SupplierM
 
         usable_date = max(rec.grn_date, qc.checked_at.date())
         delay = (usable_date - pol.promised_date).days
+        lead_d = max(0, (usable_date - po.created_at.date()).days)
         iqc_lag = max(0, (qc.checked_at.date() - rec.grn_date).days)
 
         v_delays[po.vendor_id].append(delay)
+        v_lead_days[po.vendor_id].append(lead_d)
         l_delays[lane].append(delay)
+        l_lead_days[lane].append(lead_d)
         g_delays.append(delay)
+        g_lead_days.append(lead_d)
         iqc_lags.append(iqc_lag)
 
         tot_q = qc.qty_passed + qc.qty_rejected
@@ -282,6 +297,20 @@ def build_supplier_model(data: EngineData, params: ScoreParameters) -> SupplierM
         l_checked[lane] += tot_q
         l_passed[lane] += qc.qty_passed
 
+    multi_line_pos_received = 0
+    same_day_multi_line_pos = 0
+    for _po_id, lines_map in po_line_grns.items():
+        if len(lines_map) >= 2:
+            multi_line_pos_received += 1
+            all_dates = {d for ds_set in lines_map.values() for d in ds_set}
+            if len(all_dates) == 1:
+                same_day_multi_line_pos += 1
+    same_truck_share_pct = (
+        round((same_day_multi_line_pos / multi_line_pos_received) * 100.0, 1)
+        if multi_line_pos_received > 0
+        else 0.0
+    )
+
     tot_checked = sum(v_checked.values())
     tot_passed = sum(v_passed.values())
     global_pass_rate = (tot_passed / tot_checked) if tot_checked > 0 else 0.985
@@ -289,6 +318,7 @@ def build_supplier_model(data: EngineData, params: ScoreParameters) -> SupplierM
     vendor_stats: dict[str, VendorStats] = {}
     for vid, v in data.vendors.items():
         ds = sorted(v_delays.get(vid, []))
+        lds = sorted(v_lead_days.get(vid, []))
         gds = v_grn_delays.get(vid, [])
         n = len(ds)
         ng = len(gds)
@@ -296,6 +326,7 @@ def build_supplier_model(data: EngineData, params: ScoreParameters) -> SupplierM
         qc_pass = v_passed.get(vid, 0.0)
         raw_pr = (qc_pass / qc_tot) if qc_tot > 0 else None
         shrunk_pr = (qc_pass + params.alpha_iqc_prior * global_pass_rate) / (qc_tot + params.alpha_iqc_prior)
+        p90_lead = float(lds[min(len(lds) - 1, int(0.9 * len(lds)))]) if len(lds) >= 5 else None
         vendor_stats[vid] = VendorStats(
             vendor_id=vid,
             name=v.name,
@@ -313,6 +344,7 @@ def build_supplier_model(data: EngineData, params: ScoreParameters) -> SupplierM
             qty_passed=qc_pass,
             raw_pass_rate=raw_pr,
             shrunk_pass_rate=shrunk_pr,
+            p90_usable_lead_days=p90_lead,
         )
 
     lane_sorted = {lane: sorted(ds) for lane, ds in l_delays.items()}
@@ -330,6 +362,16 @@ def build_supplier_model(data: EngineData, params: ScoreParameters) -> SupplierM
         lane: (l_passed[lane] / l_checked[lane]) if l_checked[lane] > 0 else global_pass_rate
         for lane in set(lane_sorted) | {"Domestic", "Import"}
     }
+    g_lds = sorted(g_lead_days)
+    global_p90_lead = float(g_lds[min(len(g_lds) - 1, int(0.9 * len(g_lds)))]) if g_lds else 14.0
+    lane_p90_lead_days = {
+        lane: (
+            float(sorted(l_lead_days[lane])[min(len(l_lead_days[lane]) - 1, int(0.9 * len(l_lead_days[lane])))])
+            if l_lead_days.get(lane)
+            else global_p90_lead
+        )
+        for lane in set(lane_sorted) | {"Domestic", "Import"}
+    }
     iqc_sorted = sorted(iqc_lags)
     return SupplierModel(
         as_of=data.as_of,
@@ -344,4 +386,9 @@ def build_supplier_model(data: EngineData, params: ScoreParameters) -> SupplierM
         lane_p75=lane_p75,
         lane_median_delay=lane_median_delay,
         lane_pass_rate=lane_pass_rate,
+        lane_p90_lead_days=lane_p90_lead_days,
+        global_p90_lead_days=global_p90_lead,
+        multi_line_pos_received=multi_line_pos_received,
+        same_day_multi_line_pos=same_day_multi_line_pos,
+        same_truck_share_pct=same_truck_share_pct,
     )

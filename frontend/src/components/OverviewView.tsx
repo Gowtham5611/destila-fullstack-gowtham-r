@@ -25,6 +25,7 @@ interface Props {
   onGoChase: () => void;
   onSendActionToSim: (action: ChaseAction) => void;
   onGoDataTrust: () => void;
+  onGoBacktest: () => void;
 }
 
 export function OverviewView({
@@ -35,6 +36,7 @@ export function OverviewView({
   onGoChase,
   onSendActionToSim,
   onGoDataTrust,
+  onGoBacktest,
 }: Props) {
   const [subTab, setSubTab] = useState<"orders" | "products" | "days">("orders");
   const defaultFrom = (() => {
@@ -56,6 +58,13 @@ export function OverviewView({
     queryFn: () => api.getAllocationCompare(data.as_of, data.month),
     enabled: Boolean(data.as_of && data.month),
   });
+
+  const backtestQuery = useQuery({
+    queryKey: ["backtest", data.as_of],
+    queryFn: () => api.getBacktest(data.as_of),
+    staleTime: 300_000,
+  });
+  const novTrack = backtestQuery.data?.windows?.["2026-11"]?.v2_out_of_sample;
 
   const m = data.metrics;
   const pi = data.plan_integrity;
@@ -107,18 +116,35 @@ export function OverviewView({
           <span className="text-xs font-semibold uppercase tracking-widest" style={{ color: "#E5B486" }}>
             This month&apos;s plan ({data.month}) · As of {data.as_of}
           </span>
-          <button
-            type="button"
-            onClick={onGoDataTrust}
-            className="focus-ring min-h-[36px] rounded-full border px-3 py-1 text-xs font-semibold transition"
-            style={{
-              borderColor: "rgba(255,255,255,0.22)",
-              backgroundColor: "rgba(255,255,255,0.08)",
-              color: "var(--text-hero)",
-            }}
-          >
-            Data Confidence: {data.confidence.level} ({data.confidence.score_pct}%)
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onGoDataTrust}
+              className="focus-ring min-h-[36px] rounded-full border px-3 py-1 text-xs font-semibold transition"
+              style={{
+                borderColor: "rgba(255,255,255,0.22)",
+                backgroundColor: "rgba(255,255,255,0.08)",
+                color: "var(--text-hero)",
+              }}
+            >
+              Data Confidence: {data.confidence.level} ({data.confidence.score_pct}%)
+            </button>
+            {novTrack && (
+              <button
+                type="button"
+                onClick={onGoBacktest}
+                data-testid="track-record-badge"
+                className="focus-ring min-h-[36px] rounded-full border px-3 py-1 text-xs font-semibold transition"
+                style={{
+                  borderColor: "rgba(255,255,255,0.22)",
+                  backgroundColor: "rgba(255,255,255,0.08)",
+                  color: "var(--text-hero)",
+                }}
+              >
+                How reliable is this score? In the 1 Nov test we said {Number(novTrack.headline.predicted_pct).toFixed(1)}%; {Number(novTrack.headline.actual_pct).toFixed(1)}% was built
+              </button>
+            )}
+          </div>
         </div>
 
         <h1 className="mt-2.5 text-xl font-semibold tracking-tight sm:text-3xl leading-snug">
@@ -155,7 +181,7 @@ export function OverviewView({
             <div className="text-xs font-semibold uppercase tracking-wider" style={{ color: "#FAD4BC" }}>
               2. Expected by build date
             </div>
-            <div className="mt-1 text-3xl font-bold tabular-nums">{fmtPct(m.expected_pct)}</div>
+            <div data-testid="overview-expected-pct" className="mt-1 text-3xl font-bold tabular-nums">{fmtPct(m.expected_pct)}</div>
             <div className="mt-1 text-sm tabular-nums" style={{ color: "#FAD4BC" }}>
               {fmtUnits(m.expected_units)} / {fmtUnits(m.planned_units)} units · At risk:{" "}
               <strong>{fmtInr(m.value_at_risk_inr)}</strong>
@@ -278,7 +304,7 @@ export function OverviewView({
       </section>
 
       {/* BELOW THE FOLD: Plan Integrity + Already Built Split */}
-      <section aria-label="Plan scope and deferred orders" className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      <section aria-label="Plan scope and deferred orders" className="presenter-hide grid grid-cols-1 gap-4 lg:grid-cols-2">
         <div className="surface-card rounded-2xl p-5">
           <div className="text-xs font-bold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
             Completed vs Remaining Forecast ({data.month})
@@ -680,7 +706,7 @@ export function OverviewView({
       </section>
 
       {/* BELOW THE FOLD: What Changed Since + Allocation Policy Comparison */}
-      <section aria-label="Daily changes and allocation policy comparison" className="grid grid-cols-1 gap-5 xl:grid-cols-2">
+      <section aria-label="Daily changes and allocation policy comparison" className="presenter-hide grid grid-cols-1 gap-5 xl:grid-cols-2">
         {/* What Changed Since */}
         <div className="surface-card rounded-2xl p-5 shadow-sm space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">

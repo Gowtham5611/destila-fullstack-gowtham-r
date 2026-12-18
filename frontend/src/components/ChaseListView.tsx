@@ -2,18 +2,19 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
 import type { ChaseAction } from "../types/api";
-import { downloadCsv, fmtInr, fmtUnits, plainActionType } from "../utils/format";
+import { downloadCsv, fmtInr, fmtPct, fmtUnits, plainActionType } from "../utils/format";
 import { EmptyStateCard, ErrorRetryCard, SkeletonTable } from "./QueryState";
 
 interface Props {
   asOf: string;
   month: string;
+  expectedPct?: number;
   onSendToSim: (action: ChaseAction) => void;
   onInspectOrder: (soId: string) => void;
   onInspectPo: (poId: string) => void;
 }
 
-export function ChaseListView({ asOf, month, onSendToSim, onInspectOrder, onInspectPo }: Props) {
+export function ChaseListView({ asOf, month, expectedPct, onSendToSim, onInspectOrder, onInspectPo }: Props) {
   const [ownerFilter, setOwnerFilter] = useState("");
   const [typeFilter, setTypeFilter] = useState("");
   const [showAll, setShowAll] = useState(false);
@@ -105,7 +106,17 @@ export function ChaseListView({ asOf, month, onSendToSim, onInspectOrder, onInsp
       <div className="surface-card rounded-2xl p-5 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h1 className="text-xl font-semibold">What to chase first ({month})</h1>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="text-xl font-semibold">What to chase first ({month})</h1>
+              {expectedPct !== undefined && (
+                <span
+                  data-testid="chase-expected-pct"
+                  className="surface-subtle rounded-full px-3 py-0.5 text-sm font-semibold tabular-nums"
+                >
+                  Readiness: {fmtPct(expectedPct)}
+                </span>
+              )}
+            </div>
             <p className="text-sm" style={{ color: "var(--text-muted)" }}>
               Each action is tested by fixing that single blocker immediately (full outstanding qty clears quality check today), ranked by unlocked INR &times; urgency &times; likelihood of recovery. What-If differs when simulating custom date shifts, partial rejects, or joint PO changes.
             </p>

@@ -118,3 +118,15 @@ body {
     box-shadow: none !important;
   }
 }
+
+.presenter-mode {
+  font-size: 18px;
+}
+
+.presenter-mode table {
+  font-size: 16px;
+}
+
+.presenter-mode .presenter-hide {
+  display: none !important;
+}
