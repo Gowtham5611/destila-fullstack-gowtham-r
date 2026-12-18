@@ -144,14 +144,14 @@ export function App() {
     setPref(next);
   };
 
-  const navItems: Array<{ key: TabKey; label: string; badge?: string }> = [
+  const navItems: Array<{ key: TabKey; label: string }> = [
     { key: "overview", label: "Overview" },
     { key: "morning_brief", label: "Morning Brief" },
     { key: "drilldown", label: "Drill-Down" },
     { key: "chase", label: "What to Chase" },
     { key: "start_now", label: "Jan Start Now" },
     { key: "simulate", label: "What-If" },
-    { key: "inbox", label: "Value Chain Inbox", badge: "Bonus" },
+    { key: "inbox", label: "Value Chain Inbox" },
     { key: "backtest", label: "Back-Test" },
     { key: "trust", label: "Data Trust & Suppliers" },
     { key: "about", label: "About" },
@@ -164,18 +164,21 @@ export function App() {
         className="sticky top-0 z-30 border-b backdrop-blur"
         style={{ backgroundColor: "var(--bg-canvas)", borderColor: "var(--border-hair)" }}
       >
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-2.5">
-          <div className="flex items-center gap-2.5">
-            <span className="text-base sm:text-lg font-bold tracking-tight whitespace-nowrap">
+        <div className="mx-auto flex max-w-screen-2xl items-center justify-between gap-2 px-3 xl:px-4 py-2.5">
+          <div className="flex shrink-0 items-center gap-2">
+            <span className="text-sm sm:text-base font-bold tracking-tight whitespace-nowrap">
               Destila <span style={{ color: "var(--accent)" }}>·</span> Factory Readiness
             </span>
           </div>
 
-          {/* Desktop Controls */}
-          <div className="hidden md:flex flex-wrap items-center gap-2.5 text-sm">
-            <form onSubmit={handleGlobalSearch} className="relative">
+          {/* Desktop Single-Row Controls (>= 1280px) */}
+          <div
+            data-testid="desktop-header-controls"
+            className="hidden xl:flex flex-nowrap items-center gap-1.5 text-xs shrink-0"
+          >
+            <form onSubmit={handleGlobalSearch} className="relative shrink-0">
               <Search
-                className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2"
+                className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2"
                 style={{ color: "var(--text-muted)" }}
                 aria-hidden="true"
               />
@@ -183,14 +186,14 @@ export function App() {
                 type="search"
                 value={globalQuery}
                 onChange={(e) => setGlobalQuery(e.target.value)}
-                placeholder="Jump: SO-151, PO-4785, RM-..."
+                placeholder="Search SO, PO, RM"
                 aria-label="Global jump search"
-                className="focus-ring surface-card min-h-[38px] w-52 rounded-lg pl-8 pr-2.5 py-1 text-xs font-mono"
+                className="focus-ring surface-card min-h-[36px] w-44 rounded-lg pl-8 pr-2 py-1 text-xs font-mono"
               />
             </form>
 
-            <label className="flex items-center gap-1.5">
-              <span className="text-xs font-semibold uppercase" style={{ color: "var(--text-muted)" }}>
+            <label className="flex shrink-0 items-center gap-1">
+              <span className="text-[11px] font-semibold uppercase whitespace-nowrap" style={{ color: "var(--text-muted)" }}>
                 As of
               </span>
               <input
@@ -198,19 +201,19 @@ export function App() {
                 aria-label="As of date"
                 value={asOf}
                 onChange={(e) => setAsOf(e.target.value)}
-                className="focus-ring surface-card min-h-[38px] rounded-lg px-2 py-1 text-xs font-mono"
+                className="focus-ring surface-card min-h-[36px] rounded-lg px-1.5 py-1 text-xs font-mono"
               />
             </label>
 
-            <label className="flex items-center gap-1.5">
-              <span className="text-xs font-semibold uppercase" style={{ color: "var(--text-muted)" }}>
+            <label className="flex shrink-0 items-center gap-1">
+              <span className="text-[11px] font-semibold uppercase whitespace-nowrap" style={{ color: "var(--text-muted)" }}>
                 Plan
               </span>
               <select
                 aria-label="Plan month"
                 value={month}
                 onChange={(e) => setMonth(e.target.value)}
-                className="focus-ring surface-card min-h-[38px] rounded-lg px-2 py-1 text-xs font-mono"
+                className="focus-ring surface-card min-h-[36px] rounded-lg px-1.5 py-1 text-xs font-mono"
               >
                 {(dashQuery.data?.available_months || ["2026-10", "2026-11", "2026-12", "2027-01"]).map((m) => (
                   <option key={m} value={m}>
@@ -220,27 +223,27 @@ export function App() {
               </select>
             </label>
 
-            <div className="hidden xl:flex items-center gap-1">
+            <div className="flex shrink-0 items-center gap-1">
               <button
                 type="button"
                 onClick={() => setAsOfAndMonth("2026-11-01", "2026-11")}
-                className="focus-ring surface-card min-h-[36px] rounded-lg px-2.5 py-1 text-xs font-medium"
+                className="focus-ring surface-card min-h-[36px] whitespace-nowrap rounded-lg px-2 py-1 text-xs font-medium"
               >
                 Nov 1
               </button>
               <button
                 type="button"
                 onClick={() => setAsOfAndMonth("2026-12-01", "2026-12")}
-                className="focus-ring surface-card min-h-[36px] rounded-lg px-2.5 py-1 text-xs font-medium"
+                className="focus-ring surface-card min-h-[36px] whitespace-nowrap rounded-lg px-2 py-1 text-xs font-medium"
               >
                 Dec 1
               </button>
               <button
                 type="button"
                 onClick={() => setAsOfAndMonth("2026-12-15", "2026-12")}
-                className="focus-ring surface-card min-h-[36px] rounded-lg px-2.5 py-1 text-xs font-medium"
+                className="focus-ring surface-card min-h-[36px] whitespace-nowrap rounded-lg px-2 py-1 text-xs font-medium"
               >
-                Today (Dec 15)
+                Dec 15
               </button>
             </div>
 
@@ -250,7 +253,7 @@ export function App() {
               aria-pressed={presenterMode}
               aria-label="Presenter mode"
               title="Increase text size and hide secondary panels for screen sharing"
-              className="focus-ring surface-card min-h-[38px] inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold"
+              className="focus-ring surface-card min-h-[36px] shrink-0 whitespace-nowrap inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold"
               style={
                 presenterMode
                   ? { backgroundColor: "var(--accent)", color: "#ffffff", borderColor: "var(--accent)" }
@@ -269,7 +272,7 @@ export function App() {
               }}
               aria-label="Open 6-step tour"
               title="6-step guided tour"
-              className="focus-ring surface-card min-h-[38px] inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold"
+              className="focus-ring surface-card min-h-[36px] shrink-0 whitespace-nowrap inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold"
             >
               <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Tour</span>
@@ -280,29 +283,31 @@ export function App() {
               onClick={cycleTheme}
               aria-label={`Switch color theme (current: ${pref})`}
               title={`Theme: ${pref}`}
-              className="focus-ring surface-card min-h-[38px] inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold capitalize"
+              className="focus-ring surface-card min-h-[36px] shrink-0 whitespace-nowrap inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold capitalize"
             >
               {pref === "dark" ? <Moon className="h-3.5 w-3.5" /> : pref === "light" ? <Sun className="h-3.5 w-3.5" /> : <Monitor className="h-3.5 w-3.5" />}
               <span>{pref}</span>
             </button>
           </div>
 
-          {/* Mobile Compact Header Actions */}
-          <div className="flex md:hidden items-center gap-2">
+          {/* Collapsed Header Menu Below 1280px */}
+          <div className="flex xl:hidden items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => setMobileFilterOpen(true)}
               aria-label="Open date and plan filters"
-              className="focus-ring surface-card min-h-[44px] inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold"
+              data-testid="collapsed-controls-btn"
+              className="focus-ring surface-card min-h-[40px] inline-flex items-center gap-1 rounded-xl px-2 sm:px-3 py-1.5 text-[11px] sm:text-xs font-semibold whitespace-nowrap"
             >
-              <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+              <SlidersHorizontal className="h-3.5 w-3.5 sm:h-4 sm:w-4" aria-hidden="true" />
               <span className="font-mono">{asOf.slice(5)} · {month}</span>
+              <span className="hidden sm:inline">· Controls</span>
             </button>
             <button
               type="button"
               onClick={cycleTheme}
               aria-label={`Switch color theme (current: ${pref})`}
-              className="focus-ring surface-card min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl"
+              className="focus-ring surface-card min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl"
             >
               {pref === "dark" ? <Moon className="h-4 w-4" /> : pref === "light" ? <Sun className="h-4 w-4" /> : <Monitor className="h-4 w-4" />}
             </button>
@@ -310,14 +315,14 @@ export function App() {
         </div>
 
         {/* Desktop Tab Bar */}
-        <nav aria-label="Main sections" className="mx-auto hidden md:flex max-w-7xl gap-1 overflow-x-auto px-4 pb-2">
+        <nav aria-label="Main sections" className="mx-auto hidden md:flex max-w-screen-2xl gap-1 overflow-x-auto px-4 pb-2">
           {navItems.map((n) => (
             <button
               key={n.key}
               type="button"
               onMouseEnter={() => prefetchTab(n.key)}
               onClick={() => setTab(n.key)}
-              className="focus-ring flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 py-2 text-sm font-semibold transition min-h-[40px]"
+              className="focus-ring flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-semibold transition min-h-[38px]"
               style={
                 tab === n.key
                   ? { backgroundColor: "var(--bg-hero)", color: "var(--text-hero)" }
@@ -325,28 +330,23 @@ export function App() {
               }
             >
               {n.label}
-              {n.badge && (
-                <span
-                  className="rounded-full px-1.5 py-0.5 text-[10px] font-bold text-white"
-                  style={{ backgroundColor: "var(--accent)" }}
-                >
-                  {n.badge}
-                </span>
-              )}
             </button>
           ))}
         </nav>
       </header>
 
-      {/* Mobile Filter Sheet */}
+      {/* Collapsed Controls Sheet (< 1280px) */}
       {mobileFilterOpen && (
-        <div className="fixed inset-0 z-50 flex items-end bg-black/50 md:hidden" onClick={() => setMobileFilterOpen(false)}>
+        <div
+          className="fixed inset-0 z-50 flex items-end xl:items-center xl:justify-center bg-black/50 xl:hidden"
+          onClick={() => setMobileFilterOpen(false)}
+        >
           <div
-            className="surface-card w-full rounded-t-2xl p-5 space-y-4 shadow-xl"
+            className="surface-card w-full max-w-lg rounded-t-2xl md:rounded-2xl p-5 space-y-4 shadow-xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
-              <h2 className="text-base font-semibold">Date, Plan &amp; Search</h2>
+              <h2 className="text-base font-semibold">Controls, Date &amp; Plan</h2>
               <button
                 type="button"
                 onClick={() => setMobileFilterOpen(false)}
@@ -361,7 +361,7 @@ export function App() {
                 type="search"
                 value={globalQuery}
                 onChange={(e) => setGlobalQuery(e.target.value)}
-                placeholder="Jump: SO-151, PO-4785, RM-..."
+                placeholder="Search SO, PO, RM"
                 className="focus-ring surface-subtle flex-1 min-h-[44px] rounded-xl px-3 text-sm font-mono"
               />
               <button
@@ -428,12 +428,37 @@ export function App() {
                 Today (Dec 15)
               </button>
             </div>
+            <div className="grid grid-cols-2 gap-2 pt-1 border-t" style={{ borderColor: "var(--border-hair)" }}>
+              <button
+                type="button"
+                onClick={() => {
+                  setPresenterMode((p) => !p);
+                  setMobileFilterOpen(false);
+                }}
+                className="surface-subtle min-h-[44px] rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+              >
+                <Presentation className="h-4 w-4" aria-hidden="true" />
+                <span>{presenterMode ? "Exit Presenter" : "Presenter Mode"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileFilterOpen(false);
+                  setTourStep(0);
+                  setTourOpen(true);
+                }}
+                className="surface-subtle min-h-[44px] rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+              >
+                <HelpCircle className="h-4 w-4" aria-hidden="true" />
+                <span>6-Step Tour</span>
+              </button>
+            </div>
           </div>
         </div>
       )}
 
       {/* Main Content */}
-      <main className="mx-auto max-w-7xl px-4 py-5">
+      <main className="mx-auto max-w-screen-2xl px-4 py-5">
         <ErrorBoundary>
           {dashQuery.isLoading && !dashQuery.data && (
             <div className="space-y-4">

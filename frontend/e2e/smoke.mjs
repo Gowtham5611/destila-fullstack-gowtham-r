@@ -129,6 +129,32 @@ async function run() {
   await assertNoOverflow(page, "Overview 1366 light");
   await assertFontSizes(page, "Overview 1366 light");
 
+  // Check zero "Bonus" badge/word in visible UI & single-row desktop header at 1280px and 1366px
+  for (const w of [1280, 1366]) {
+    await page.setViewportSize({ width: w, height: 768 });
+    await page.waitForTimeout(100);
+    const hdr = await page.evaluate(() => {
+      const bar = document.querySelector('[data-testid="desktop-header-controls"]');
+      const barRect = bar ? bar.getBoundingClientRect() : null;
+      const inp = document.querySelector('input[aria-label="Global jump search"]');
+      const hasBonus = /\bBonus\b/i.test(document.querySelector("header")?.innerText || "");
+      return {
+        visible: barRect ? barRect.width > 0 : false,
+        height: barRect ? Math.round(barRect.height) : 999,
+        inpOverflow: inp ? inp.scrollWidth > inp.clientWidth : true,
+        hasBonus,
+      };
+    });
+    if (!hdr.visible || hdr.height > 48 || hdr.inpOverflow || hdr.hasBonus) {
+      throw new Error(`Header check failed at ${w}px: ${JSON.stringify(hdr)}`);
+    }
+    console.log(`HEADER_SINGLE_ROW_OK width=${w}px height=${hdr.height}px hasBonus=${hdr.hasBonus}`);
+  }
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await page.waitForSelector('[data-testid="collapsed-controls-btn"]', { timeout: 5000 });
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.waitForTimeout(100);
+
   // P1-J: Verify Presenter Mode at 1366x768 (larger typography + secondary panels hidden + no overflow)
   const presBtn = page.getByRole("button", { name: "Presenter mode" });
   await presBtn.click();

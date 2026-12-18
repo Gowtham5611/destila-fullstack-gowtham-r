@@ -160,7 +160,7 @@ flowchart LR
 | Numbers agree (`month = days = orders = products`) | Single rollup `_aggregate_totals`, enforced by `test_reconciliation_across_all_ui_dates` |
 | One-command startup (`docker compose up`) | `docker-compose.yml` (`bootstrap.py` -> Gunicorn -> Nginx on single `APP_PORT`) |
 | Comprehensive automated tests | `backend/tests/*` (`37` local / `35` CI fixture tests), `frontend/src/test/App.test.tsx`, `e2e/smoke.mjs` |
-| Value Chain Inbox (bonus) | `InboxView.tsx`, `GET /api/inbox`, `inbox_reconcile.py`, `test_inbox_value_not_double_counted_across_parts` |
+| Value Chain Inbox | `InboxView.tsx`, `GET /api/inbox`, `inbox_reconcile.py`, `test_inbox_value_not_double_counted_across_parts` |
 | Data problems surfaced (`Unknown` not `0`) | `TrustAndSuppliersView.tsx`, `GET /api/data-quality`, `loader.py`, `submission_template/02_DATA_NOTES.md` |
 
 ---
