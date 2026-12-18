@@ -465,7 +465,7 @@ export function DrilldownView({ asOf, month, dashboard, node, onNavigate }: Prop
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-lg font-semibold">
-                {query.data.po_id} · {query.data.vendor.name} ({query.data.vendor.lane})
+                {query.data.po_id} · {query.data.vendor.name} ({query.data.vendor.lane} route)
               </h2>
               <p className="text-sm" style={{ color: "var(--text-muted)" }}>
                 Buyer: <strong>{query.data.buyer}</strong> · Created: {query.data.created_at} ·{" "}

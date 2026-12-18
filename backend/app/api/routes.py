@@ -33,7 +33,12 @@ from app.db.models import ValueChainInboxItem
 from app.db.session import SessionLocal, get_db
 from app.engine.backtest import fit_calibration_on_history, run_backtest_eval
 from app.engine.chase import ChaseAction, compute_chase_list
-from app.engine.inbox_reconcile import reconcile_inbox
+from app.engine.inbox_reconcile import (
+    INBOX_STAGE_ORDER,
+    normalize_inbox_stage,
+    order_stage_counts,
+    reconcile_inbox,
+)
 from app.engine.readiness import AggregateTotals, LineEval, ReadinessResult, evaluate_readiness
 from app.engine.types import ActualItem, SimulationOverrides, bundle_to_engine_data
 from app.repositories.as_of_repo import AsOfRepository
@@ -1114,7 +1119,8 @@ def _build_inbox(
     if severity:
         filtered = [x for x in filtered if x.severity == severity]
     if stage:
-        filtered = [x for x in filtered if x.stage == stage]
+        norm_target = normalize_inbox_stage(stage)
+        filtered = [x for x in filtered if normalize_inbox_stage(x.stage) == norm_target]
     if owner:
         filtered = [x for x in filtered if x.owner == owner]
     if vendor:
@@ -1148,7 +1154,8 @@ def _build_inbox(
     raw_row_sum = 0.0
 
     for x in filtered:
-        stage_counts[x.stage] += 1
+        st_norm = normalize_inbox_stage(x.stage)
+        stage_counts[st_norm] += 1
         owner_counts[x.owner] += 1
         severity_counts[x.severity] += 1
         if x.value_at_risk is not None:
@@ -1183,7 +1190,7 @@ def _build_inbox(
             "rm_name": x.rm_name,
             "qty_needed": x.qty_needed,
             "qty_usable": x.qty_usable,
-            "stage": x.stage,
+            "stage": normalize_inbox_stage(x.stage),
             "owner": x.owner,
             "days_in_stage": x.days_in_stage,
             "root_cause": x.root_cause,
@@ -1201,13 +1208,17 @@ def _build_inbox(
         "total_unfiltered": len(all_items),
         "total_filtered": total_filtered,
         "facets": {
-            "stages": sorted({x.stage for x in all_items}),
+            "stages": [
+                st
+                for st in INBOX_STAGE_ORDER
+                if any(normalize_inbox_stage(x.stage) == st for x in all_items)
+            ],
             "owners": sorted({x.owner for x in all_items}),
             "severities": ["Critical", "Warning", "Watch"],
             "customers": sorted({x.customer for x in all_items}),
             "vendors": sorted({x.vendor or "Not yet raised" for x in all_items}),
         },
-        "counts_by_stage": dict(stage_counts),
+        "counts_by_stage": order_stage_counts(dict(stage_counts)),
         "counts_by_owner": dict(owner_counts),
         "counts_by_severity": dict(severity_counts),
         "value_at_risk_by_owner": {k: round(v, 2) for k, v in owner_risk.items()},

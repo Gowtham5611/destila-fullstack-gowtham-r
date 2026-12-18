@@ -186,7 +186,7 @@ def compute_chase_list(
                     cid = f"CLEAR_IQC:{po_id}"
                     grn_d = rec_min_grn_by_po.get(po_id, data.as_of)
                     dstuck = max(0, (data.as_of - grn_d).days)
-                    oname, orole = _owner_with_role(data, "Anjali Verma", "IQC inspector")
+                    oname, orole = _owner_with_role(data, "Anjali Verma", "Quality inspector")
                     c = candidates.setdefault(
                         cid,
                         {

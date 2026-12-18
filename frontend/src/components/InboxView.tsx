@@ -11,6 +11,16 @@ interface Props {
   onInspectPo: (poId: string) => void;
 }
 
+const STAGE_ORDER = [
+  "BOM not approved",
+  "PO not raised",
+  "PO awaiting approval",
+  "PO raised (with supplier)",
+  "Partly received",
+  "In quality check",
+  "Received short",
+] as const;
+
 export function InboxView({ asOf, onInspectOrder, onInspectPo }: Props) {
   const [preset, setPreset] = useState<"ceo" | "buyer" | "all">("ceo");
   const [buyerOwner, setBuyerOwner] = useState("Kavya Nair");
@@ -407,21 +417,24 @@ export function InboxView({ asOf, onInspectOrder, onInspectPo }: Props) {
           >
             All Stages ({data.total_filtered})
           </button>
-          {Object.entries(data.counts_by_stage).map(([st, cnt]) => (
-            <button
-              key={st}
-              type="button"
-              onClick={() => setStage(stage === st ? "" : st)}
-              className="focus-ring min-h-[36px] rounded-full px-3 py-1 text-xs font-semibold"
-              style={
-                stage === st
-                  ? { backgroundColor: "var(--accent)", color: "#FFFFFF" }
-                  : { backgroundColor: "var(--bg-surface-2)", color: "var(--text-ink)" }
-              }
-            >
-              {st} ({cnt})
-            </button>
-          ))}
+          {STAGE_ORDER.filter((st) => (data.counts_by_stage[st] ?? 0) > 0).map((st) => {
+            const cnt = data.counts_by_stage[st] ?? 0;
+            return (
+              <button
+                key={st}
+                type="button"
+                onClick={() => setStage(stage === st ? "" : st)}
+                className="focus-ring min-h-[36px] rounded-full px-3 py-1 text-xs font-semibold"
+                style={
+                  stage === st
+                    ? { backgroundColor: "var(--accent)", color: "#FFFFFF" }
+                    : { backgroundColor: "var(--bg-surface-2)", color: "var(--text-ink)" }
+                }
+              >
+                {st} ({cnt})
+              </button>
+            );
+          })}
         </div>
 
         {/* Filters & Search */}

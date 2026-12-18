@@ -1,4 +1,5 @@
-# Data (never commit raw factory CSVs)
+# Brief & Data (never commit raw factory CSVs or assessment brief)
+00_START_HERE_Requirements.html
 data/
 
 # Python
@@ -18,6 +19,7 @@ frontend/dist/
 node_modules/
 dist/
 .vite/
+*.tsbuildinfo
 
 # Env / Local DB / Artifacts
 .env

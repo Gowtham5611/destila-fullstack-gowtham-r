@@ -126,41 +126,49 @@ export function TrustAndSuppliersView({
             </div>
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2 text-sm">
               <div className="surface-subtle rounded-xl p-4 space-y-1.5">
-                <div className="text-xs font-bold uppercase" style={{ color: "var(--text-muted)" }}>Core Assumptions</div>
-                <ul className="list-disc pl-4 space-y-1 text-xs">
-                  <li>Only BOM lines marked <code>approved</code> are usable; <code>pending</code> BOM lines block finished builds at 0.</li>
-                  <li>Warehouse stock with an <code>so_id</code> is strictly reserved for that order; free stock allocates deterministically by earliest due date first.</li>
-                  <li>Receipts awaiting quality check are 0% buildable today; future readiness uses empirical IQC clearance lag &times; shrunk vendor pass rate.</li>
-                  <li>Multiple material lines on the same PO share a single random arrival draw in Monte Carlo (same truck correlation).</li>
+                <div className="text-xs font-bold uppercase" style={{ color: "var(--text-muted)" }}>Core Rules</div>
+                <ul className="list-disc pl-4 space-y-1 text-sm">
+                  <li>Only approved bills of materials can be built; pending ones block finished builds at 0.</li>
+                  <li>Order-reserved stock stays dedicated to that order; free stock allocates earliest due date first.</li>
+                  <li>Receipts awaiting quality check are 0% buildable today; future dates adjust for clearance time and vendor pass rate.</li>
+                  <li>Multiple parts on the same purchase order share one truck arrival timing so delays move together.</li>
                 </ul>
               </div>
               <div className="surface-subtle rounded-xl p-4 space-y-1.5">
-                <div className="text-xs font-bold uppercase" style={{ color: "var(--text-muted)" }}>Key Parameters (v2 Calibrated)</div>
-                <ul className="list-disc pl-4 space-y-1 text-xs">
-                  <li><strong>Vendor delay shrinkage (k=10):</strong> Low-volume vendors blend toward Domestic/Import lane delay distributions.</li>
-                  <li><strong>QC pass prior (alpha=500 u):</strong> Beta-Binomial smoothing stabilizes pass rates for small sample vendors.</li>
-                  <li><strong>Draft PO conversion (0.65) + lag (+2d):</strong> Unapproved POs suffer lead-time delay and non-approval risk.</li>
-                  <li><strong>Monte Carlo (500 fixed-seed trials, seed=42):</strong> Reproducible P10–P90 band and order Safe-to-Promise (&ge;90%) date.</li>
+                <div className="text-xs font-bold uppercase" style={{ color: "var(--text-muted)" }}>How Risk Adjustments Work</div>
+                <ul className="list-disc pl-4 space-y-1 text-sm">
+                  <li><strong>Low-history suppliers:</strong> Vendors with few past deliveries blend smoothly toward their Domestic/Import route average.</li>
+                  <li><strong>Quality pass rate smoothing:</strong> Small batches blend toward overall factory pass rates so single rejects do not distort risk.</li>
+                  <li><strong>Draft PO penalty:</strong> Unapproved orders shift out 2 days and carry a risk discount until signed off.</li>
+                  <li><strong>Range &amp; Safe-to-Promise:</strong> 500 repeatable trial runs give the likely range and earliest 90%-ready promise date.</li>
                 </ul>
               </div>
               <div className="surface-subtle rounded-xl p-4 space-y-1.5">
                 <div className="text-xs font-bold uppercase" style={{ color: "var(--text-muted)" }}>Known Limits</div>
-                <ul className="list-disc pl-4 space-y-1 text-xs">
-                  <li>Models material readiness, not daily assembly-line machine hours or labor capacity constraints.</li>
-                  <li>Gate arrivals prior to GRN booking remain hidden when <code>grn_date &gt;= as_of</code> to enforce strict zero leakage.</li>
-                  <li>Chase actions rank single-blocker unlocks independently rather than joint multi-part bundles.</li>
+                <ul className="list-disc pl-4 space-y-1 text-sm">
+                  <li>Measures material readiness only, not assembly-line hours or floor machine capacity.</li>
+                  <li>Gate arrivals prior to warehouse booking stay hidden before the cut-off date so no future events leak.</li>
+                  <li>What-to-chase actions rank fixing one blocker at a time rather than multi-part bundles.</li>
                 </ul>
               </div>
               <div className="surface-subtle rounded-xl p-4 space-y-1.5">
-                <div className="text-xs font-bold uppercase" style={{ color: "var(--text-muted)" }}>Automated Test &amp; Verification Status</div>
-                <ul className="list-disc pl-4 space-y-1 text-xs">
-                  <li>Strict zero-leakage SQL enforcement tested across POs, approvals, QC checks, actuals, and stock snapshots.</li>
-                  <li>Line = Day = Order = Product reconciliation verified across all 5 dashboard `(as_of, plan)` states.</li>
-                  <li>Counterfactual delta engine verified equal to full model re-runs; fixed MC seed tested identical across calls.</li>
+                <div className="text-xs font-bold uppercase" style={{ color: "var(--text-muted)" }}>Automated Checks &amp; Freshness</div>
+                <ul className="list-disc pl-4 space-y-1 text-sm">
+                  <li>Zero-leakage date cutoffs verified across POs, approvals, quality checks, actual builds, and snapshots.</li>
+                  <li>Month = sum of days = sum of orders = sum of products verified across all dashboard views.</li>
+                  <li>Quick blocker impact checks verified equal to full score re-runs; repeatable simulation seed verified.</li>
                   <li>Freshness ({asOf}): stock snapshot <strong>{dq.freshness?.latest_snapshot_date ?? "None"}</strong>, actuals through <strong>{dq.freshness?.actuals_end_date}</strong>.</li>
                 </ul>
               </div>
             </div>
+            <details className="text-sm">
+              <summary className="cursor-pointer font-semibold" style={{ color: "var(--accent-text)" }}>
+                How is this calculated? (technical model parameters &amp; formulas)
+              </summary>
+              <div className="mt-2 surface-subtle rounded-xl p-3 text-xs space-y-1">
+                <div><strong>Technical spec (v2.4):</strong> Empirical Bayes vendor/lane shrinkage (k=10), Beta-Binomial IQC smoothing (alpha=500 units), draft conversion 0.65 + 2d approval lag, Weibull/exponential tail overdue survival hazard, 500-trial truck-correlated Monte Carlo P10–P90 (seed=42), and counterfactual delta engine verified against full re-runs. Gate date pre-GRN records with <code>grn_date &gt;= as_of</code> are excluded cleanly.</div>
+              </div>
+            </details>
           </div>
 
           <div className="grid grid-cols-1 gap-4">
@@ -206,24 +214,24 @@ export function TrustAndSuppliersView({
         <div className="surface-card rounded-2xl p-5 shadow-sm">
           <h1 className="text-xl font-semibold">Supplier Scorecard (Promised vs Actual · Before {asOf})</h1>
           <p className="text-sm mb-1" style={{ color: "var(--text-muted)" }}>
-            Vendors with fewer than 10 historical deliveries carry a &ldquo;Low data&rdquo; flag; vendors with 0 deliveries show &ldquo;No history&rdquo; for actuals while the model falls back to the separate assumed lane average column.
+            Vendors with fewer than 10 historical deliveries carry a &ldquo;Low data&rdquo; flag; vendors with 0 deliveries show &ldquo;No history&rdquo; for actuals while the model falls back to the separate assumed supply-route average column.
           </p>
           <p className="text-xs mb-4 font-medium" style={{ color: "var(--text-muted)" }}>
-            Definition: <strong>Received on time</strong> counts GRN date &le; promised date; <strong>Usable on time</strong> requires quality check pass &le; promised date (near 0% on lanes that systematically slip past promise).
+            Definition: <strong>Received on time</strong> counts warehouse receipt date &le; promised date; <strong>Usable on time</strong> requires quality check pass &le; promised date (near 0% on routes that systematically slip past promise).
           </p>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead className="border-b text-sm uppercase" style={{ borderColor: "var(--border-hair)", color: "var(--text-muted)" }}>
                 <tr>
                   <th className="py-2.5 pr-3">Vendor</th>
-                  <th className="py-2.5 pr-3">Lane</th>
+                  <th className="py-2.5 pr-3">Supply Route</th>
                   <th className="py-2.5 pr-3 text-right">Deliveries</th>
                   <th className="py-2.5 pr-3 text-right">Median Delay</th>
-                  <th className="py-2.5 pr-3 text-right">P90 Delay</th>
+                  <th className="py-2.5 pr-3 text-right">9-in-10 Max Delay</th>
                   <th className="py-2.5 pr-3 text-right">Received On Time</th>
                   <th className="py-2.5 pr-3 text-right">Usable On Time</th>
                   <th className="py-2.5 pr-3 text-right">Quality Pass</th>
-                  <th className="py-2.5 pr-3 text-right">Assumed (Lane Avg)</th>
+                  <th className="py-2.5 pr-3 text-right">Assumed (Route Avg)</th>
                   <th className="py-2.5 text-right">Open POs</th>
                 </tr>
               </thead>

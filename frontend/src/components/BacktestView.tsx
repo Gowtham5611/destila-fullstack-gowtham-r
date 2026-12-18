@@ -13,9 +13,28 @@ import { api } from "../api/client";
 import { fmtUnits } from "../utils/format";
 import { ErrorRetryCard, SkeletonCards, SkeletonTable } from "./QueryState";
 
+function friendlyModelLabel(modelName: string): { title: string; subtitle: string } {
+  if (modelName.startsWith("v0")) {
+    return {
+      title: "Simple Stock + Approved PO Count",
+      subtitle: "Assumes approved POs deliver 100% on their promised date",
+    };
+  }
+  if (modelName.startsWith("v1")) {
+    return {
+      title: "Supplier Delay Risk Model",
+      subtitle: "Weights open POs by supplier history, PO age, and quality pass rate",
+    };
+  }
+  return {
+    title: "Prior-Month Adjusted Risk Model",
+    subtitle: "Supplier risk model adjusted using only prior completed months",
+  };
+}
+
 function BacktestPanel({ title, bt, verdict }: { title: string; bt: any; verdict: string }) {
   const models: any[] = bt?.models || [];
-  const v2 = models[2];
+  const adjModel = models[2];
 
   return (
     <div className="surface-card rounded-2xl p-5 shadow-sm space-y-4">
@@ -27,43 +46,46 @@ function BacktestPanel({ title, bt, verdict }: { title: string; bt: any; verdict
       </div>
 
       <div className="text-xs font-bold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
-        Does the model beat the naive baseline?
+        Does our score beat a simple stock &amp; PO count?
       </div>
       <div className="overflow-x-auto">
         <table className="w-full text-left text-sm">
           <thead className="border-b text-sm uppercase" style={{ borderColor: "var(--border-hair)", color: "var(--text-muted)" }}>
             <tr>
-              <th className="py-2 pr-2">Model</th>
-              <th className="py-2 pr-2 text-right">Pred</th>
-              <th className="py-2 pr-2 text-right">Actual</th>
-              <th className="py-2 pr-2 text-right">Bias</th>
-              <th className="py-2 pr-2 text-right">Line MAE</th>
-              <th className="py-2 pr-2 text-right">Day MAE</th>
-              <th className="py-2 text-right">Prod MAE</th>
+              <th className="py-2 pr-2">Forecast Method</th>
+              <th className="py-2 pr-2 text-right">Predicted</th>
+              <th className="py-2 pr-2 text-right">Actually Built</th>
+              <th className="py-2 pr-2 text-right">Over / Under</th>
+              <th className="py-2 pr-2 text-right">Line Avg Error</th>
+              <th className="py-2 pr-2 text-right">Day Avg Error</th>
+              <th className="py-2 text-right">Product Avg Error</th>
             </tr>
           </thead>
           <tbody className="divide-y" style={{ borderColor: "var(--border-hair)" }}>
-            {models.map((m) => (
-              <tr key={m.model_name}>
-                <td className="py-2.5 pr-2">
-                  <div className="font-semibold text-sm">{m.model_name}</div>
-                  <div className="text-sm" style={{ color: "var(--text-muted)" }}>{m.description}</div>
-                </td>
-                <td className="py-2.5 pr-2 text-right font-semibold tabular-nums whitespace-nowrap">
-                  {m.predicted_pct.toFixed(1)}% ({fmtUnits(m.predicted_units)})
-                </td>
-                <td className="py-2.5 pr-2 text-right tabular-nums whitespace-nowrap">
-                  {m.actual_pct.toFixed(1)}% ({fmtUnits(m.actual_units)})
-                </td>
-                <td className="py-2.5 pr-2 text-right tabular-nums whitespace-nowrap">
-                  {m.month_bias_pts >= 0 ? "+" : ""}
-                  {m.month_bias_pts.toFixed(1)} pts
-                </td>
-                <td className="py-2.5 pr-2 text-right tabular-nums">{m.line_mae_pts.toFixed(1)}</td>
-                <td className="py-2.5 pr-2 text-right tabular-nums">{m.day_mae_pts.toFixed(1)}</td>
-                <td className="py-2.5 text-right tabular-nums">{m.product_mae_pts.toFixed(1)}</td>
-              </tr>
-            ))}
+            {models.map((m) => {
+              const lbl = friendlyModelLabel(m.model_name);
+              return (
+                <tr key={m.model_name}>
+                  <td className="py-2.5 pr-2">
+                    <div className="font-semibold text-sm">{lbl.title}</div>
+                    <div className="text-sm" style={{ color: "var(--text-muted)" }}>{lbl.subtitle}</div>
+                  </td>
+                  <td className="py-2.5 pr-2 text-right font-semibold tabular-nums whitespace-nowrap">
+                    {m.predicted_pct.toFixed(1)}% ({fmtUnits(m.predicted_units)})
+                  </td>
+                  <td className="py-2.5 pr-2 text-right tabular-nums whitespace-nowrap">
+                    {m.actual_pct.toFixed(1)}% ({fmtUnits(m.actual_units)})
+                  </td>
+                  <td className="py-2.5 pr-2 text-right tabular-nums whitespace-nowrap">
+                    {m.month_bias_pts >= 0 ? "+" : ""}
+                    {m.month_bias_pts.toFixed(1)} pts
+                  </td>
+                  <td className="py-2.5 pr-2 text-right tabular-nums">{m.line_mae_pts.toFixed(1)}</td>
+                  <td className="py-2.5 pr-2 text-right tabular-nums">{m.day_mae_pts.toFixed(1)}</td>
+                  <td className="py-2.5 text-right tabular-nums">{m.product_mae_pts.toFixed(1)}</td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
@@ -74,7 +96,7 @@ function BacktestPanel({ title, bt, verdict }: { title: string; bt: any; verdict
       {/* Top Order Misses */}
       <div>
         <div className="text-xs font-bold uppercase mb-2" style={{ color: "var(--text-muted)" }}>
-          Largest Order Misses (v2 Calibrated)
+          Largest Order Differences (Prior-Month Adjusted Model)
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
@@ -88,7 +110,7 @@ function BacktestPanel({ title, bt, verdict }: { title: string; bt: any; verdict
               </tr>
             </thead>
             <tbody className="divide-y" style={{ borderColor: "var(--border-hair)" }}>
-              {(v2?.top_misses || []).slice(0, 5).map((m: any) => (
+              {(adjModel?.top_misses || []).slice(0, 5).map((m: any) => (
                 <tr key={m.so_id}>
                   <td className="py-1.5 pr-2 font-mono font-semibold" style={{ color: "var(--accent-text)" }}>{m.so_id}</td>
                   <td className="py-1.5 pr-2">{m.customer_name}</td>
@@ -143,9 +165,9 @@ export function BacktestView({ asOf }: { asOf: string }) {
       {/* Header & Honest Disclosure of In-Sample vs Out-of-Sample Changes */}
       <div className="surface-card rounded-2xl p-5 shadow-sm space-y-4">
         <div>
-          <h1 className="text-xl font-semibold">Back-Test &amp; Out-of-Sample Calibration</h1>
+          <h1 className="text-xl font-semibold">Historical Accuracy Test (Nov 1 &amp; Dec 1)</h1>
           <p className="text-sm" style={{ color: "var(--text-muted)" }}>
-            Strict zero-leakage test: only orders, approvals, receipts, quality checks, and stock dated strictly before the test date are visible. Calibration (v2) is fitted ONLY on prior completed month(s) — never on the test month.
+            Time-travel test using only orders, approvals, receipts, quality checks, and stock snapshots recorded before the test date. Prior-month adjustments use only completed earlier months — never the month being tested.
           </p>
         </div>
 
@@ -154,24 +176,27 @@ export function BacktestView({ asOf }: { asOf: string }) {
           style={{ backgroundColor: "var(--accent-soft)", borderColor: "var(--accent)", color: "var(--accent-soft-ink)" }}
         >
           <div className="text-xs font-bold uppercase tracking-wider">
-            Honest Model Change Audit: Pre-Cutoff vs. Post-Test-Month Adjustments
+            Honest Audit: What Was Built Before vs. After Seeing November Results
           </div>
           <p className="text-sm">
-            <strong>Important honesty note:</strong> The November 1 result for <strong>v1 is NOT fully out-of-sample</strong> — two structural fixes below were discovered only after inspecting November 1 misses. Only <strong>v2 hyperparameters fitted on October (`as_of=2026-10-05`)</strong> and the <strong>December 1 evaluation</strong> are true out-of-sample tests.
+            <strong>Important honesty note:</strong> The November 1 Supplier Delay Risk score is <strong>not a pure blind test</strong> because two missing-stock rules were added after seeing our first November misses. Only the <strong>Prior-Month Adjusted score fitted on October</strong> and the <strong>December 1 test</strong> had zero peek at the month being scored.
           </p>
-          <ul className="list-disc pl-5 space-y-1">
-            <li>
-              <span className="font-mono text-xs px-1.5 py-0.5 rounded bg-black/10 dark:bg-white/10 mr-1.5">[derived from data before the cutoff]</span>
-              Vendor/lane Empirical Bayes delay CDFs, PO-age overdue survival, Beta quality pass rates, 6-day Monday snapshot roll-forward, and <code>v2</code> hyperparameter calibration (fitted solely on October for Nov; Oct+Nov for Dec).
-            </li>
-            <li>
-              <span className="font-mono text-xs px-1.5 py-0.5 rounded bg-black/10 dark:bg-white/10 mr-1.5">[made after seeing the test month]</span>
-              Audited GRN/QC-ledger stock fallback for 3 RMs missing from <code>inventory_snapshots.csv</code> (<code>RM-BKP-60</code>, <code>RM-ICH-0001</code>, <code>RM-MTB-75</code>) and weekly Kanban bin logic for 10 zero-PO consumables — added after an initial Nov 1 run hit 1.56%, lifting v1 to 41.5%.
-            </li>
-            <li>
-              <strong>How &ldquo;Actual Built&rdquo; (`11,770` Nov units) is computed:</strong> Raw <code>production_actuals.csv</code> sums to <strong>14,670</strong> units in November; we allocate actuals FIFO by <code>build_date</code> to matching <code>(so_id, fg_code)</code> November plan lines capped at each line&apos;s <code>planned_qty</code> (`11,770` units = 54.0%), while `2,900` earlier-order catch-up units are tracked separately.
-            </li>
-          </ul>
+          <details className="pt-1 text-sm">
+            <summary className="cursor-pointer font-semibold">How is this calculated? (technical model labels v0/v1/v2 &amp; audit log)</summary>
+            <ul className="mt-2 list-disc pl-5 space-y-1">
+              <li>
+                <span className="font-mono text-xs px-1.5 py-0.5 rounded bg-black/10 dark:bg-white/10 mr-1.5">[derived from data before the cutoff]</span>
+                Empirical Bayes supplier/lane delay distributions, PO-age survival hazard, Beta quality pass rates, 6-day Monday snapshot roll-forward, and v2 hyperparameters (MAE / bias fitted solely on Oct for Nov; Oct+Nov for Dec).
+              </li>
+              <li>
+                <span className="font-mono text-xs px-1.5 py-0.5 rounded bg-black/10 dark:bg-white/10 mr-1.5">[made after seeing the test month]</span>
+                Audited GRN/QC-ledger stock fallback for 3 RMs missing from <code>inventory_snapshots.csv</code> (<code>RM-BKP-60</code>, <code>RM-ICH-0001</code>, <code>RM-MTB-75</code>) and weekly Kanban bin logic for 10 zero-PO consumables — added after an initial Nov 1 run hit 1.56%, lifting v1 to 41.5%.
+              </li>
+              <li>
+                <strong>How &ldquo;Actual Built&rdquo; (`11,770` Nov units) is computed:</strong> Raw <code>production_actuals.csv</code> sums to <strong>14,670</strong> units in November; actuals are matched FIFO by <code>build_date</code> to matching <code>(so_id, fg_code)</code> November plan lines capped at each line&apos;s <code>planned_qty</code> (`11,770` units = 54.0%), while `2,900` earlier-order catch-up units are tracked separately.
+              </li>
+            </ul>
+          </details>
         </div>
       </div>
 
@@ -180,21 +205,21 @@ export function BacktestView({ asOf }: { asOf: string }) {
         <BacktestPanel
           title="Test 1: November Final Plan (Nov 1 → Nov 30)"
           bt={nov}
-          verdict="v0 has the lowest November headline bias (+1.1 pts via cancelling line errors), while v1 has the best Line MAE (33.4 vs 41.7) and Product MAE (22.0 vs 33.6), and Oct-calibrated v2 has the best Day MAE (18.8) with higher Line MAE (35.0) than v1."
+          verdict="The Simple Stock + PO Count is closest on the November monthly total (+1.1 pts) only because large line errors cancel out; Supplier Delay has lower line/product error (33.4 / 22.0 vs 41.7 / 33.6), while Prior-Month Adjusted gives the best daily error (18.8 pts)."
         />
         <BacktestPanel
           title="Test 2: December First Half (Dec 1 → Dec 14)"
           bt={dec}
-          verdict="Both v1 and v2 decisively beat naive v0 (+25.3 pts bias) across every error metric; v1 has lower Line MAE (16.2) and Product MAE (15.0) than v2 (18.6 / 15.2), while v2 brings month bias down to +0.7 pts."
+          verdict="Both risk models clearly beat the simple count (+25.3 pts over-prediction) on every metric; Supplier Delay has lower line/product error (16.2 / 15.0 vs 18.6 / 15.2), while Prior-Month Adjusted brings monthly over/under error down to +0.7 pts."
         />
       </div>
 
       {/* Reliability Curve */}
       <div className="surface-card rounded-2xl p-5 shadow-sm space-y-4">
         <div>
-          <h3 className="text-lg font-semibold">Calibration Reliability Curve (Predicted Bucket vs Actual Built %)</h3>
+          <h3 className="text-lg font-semibold">Prediction Confidence Chart (Predicted Score vs. Actually Built %)</h3>
           <p className="text-sm" style={{ color: "var(--text-muted)" }}>
-            Points near the dashed diagonal mean predicted readiness probabilities match real factory build rates. Bucket sample sizes (<code>n</code>) appear below.
+            Points near the dashed diagonal mean our predicted readiness percentage matched how much was really built. Line counts (<code>n</code>) in each group appear below.
           </p>
         </div>
         <div className="overflow-x-auto">
@@ -218,11 +243,11 @@ export function BacktestView({ asOf }: { asOf: string }) {
                   }}
                 />
                 <Legend wrapperStyle={{ fontSize: "13px" }} />
-                <Line type="monotone" dataKey="ideal" name="Ideal Diagonal" stroke="var(--text-muted)" strokeDasharray="5 5" />
-                <Line type="monotone" dataKey="nov_v0" name="Nov v0 Baseline" stroke="#888888" strokeWidth={2} />
-                <Line type="monotone" dataKey="nov_v1" name="Nov v1 Empirical" stroke="var(--ok)" strokeWidth={2.5} />
-                <Line type="monotone" dataKey="nov_v2" name="Nov v2 (Oct-calibrated)" stroke="var(--accent)" strokeWidth={3} />
-                <Line type="monotone" dataKey="dec_v2" name="Dec v2 (Oct+Nov-cal)" stroke="#3B82F6" strokeWidth={2.5} />
+                <Line type="monotone" dataKey="ideal" name="Ideal Match" stroke="var(--text-muted)" strokeDasharray="5 5" />
+                <Line type="monotone" dataKey="nov_v0" name="Simple Count (Nov)" stroke="#888888" strokeWidth={2} />
+                <Line type="monotone" dataKey="nov_v1" name="Delay Model (Nov)" stroke="var(--ok)" strokeWidth={2.5} />
+                <Line type="monotone" dataKey="nov_v2" name="Adjusted Model (Nov)" stroke="var(--accent)" strokeWidth={3} />
+                <Line type="monotone" dataKey="dec_v2" name="Adjusted Model (Dec)" stroke="#3B82F6" strokeWidth={2.5} />
               </LineChart>
             </ResponsiveContainer>
           </div>
@@ -233,13 +258,13 @@ export function BacktestView({ asOf }: { asOf: string }) {
           <table className="w-full text-left text-sm">
             <thead className="border-b text-sm uppercase" style={{ borderColor: "var(--border-hair)", color: "var(--text-muted)" }}>
               <tr>
-                <th className="py-2 pr-3">Bucket</th>
-                <th className="py-2 pr-3 text-right">Nov v1 (n)</th>
-                <th className="py-2 pr-3 text-right">Nov v1 Actual</th>
-                <th className="py-2 pr-3 text-right">Nov v2 (n)</th>
-                <th className="py-2 pr-3 text-right">Nov v2 Actual</th>
-                <th className="py-2 pr-3 text-right">Dec v2 (n)</th>
-                <th className="py-2 text-right">Dec v2 Actual</th>
+                <th className="py-2 pr-3">Score Group</th>
+                <th className="py-2 pr-3 text-right">Delay Model Nov (n)</th>
+                <th className="py-2 pr-3 text-right">Delay Model Actual</th>
+                <th className="py-2 pr-3 text-right">Adjusted Nov (n)</th>
+                <th className="py-2 pr-3 text-right">Adjusted Actual</th>
+                <th className="py-2 pr-3 text-right">Adjusted Dec (n)</th>
+                <th className="py-2 text-right">Dec Actual</th>
               </tr>
             </thead>
             <tbody className="divide-y" style={{ borderColor: "var(--border-hair)" }}>

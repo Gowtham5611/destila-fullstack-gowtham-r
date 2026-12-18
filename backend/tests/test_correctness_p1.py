@@ -129,3 +129,28 @@ def test_suppliers_zero_deliveries_honest_none(client):
         assert s["quality_pass_rate_pct"] is None
         assert s["assumed_lane_delay_days"] is not None
         assert s["assumed_lane_pass_rate_pct"] is not None
+
+
+def test_inbox_stage_order(client):
+    expected_order = [
+        "BOM not approved",
+        "PO not raised",
+        "PO awaiting approval",
+        "PO raised (with supplier)",
+        "Partly received",
+        "In quality check",
+        "Received short",
+    ]
+    inb = client.get("/api/inbox?as_of=2026-12-15").json()
+    stages = inb["facets"]["stages"]
+    counts_keys = list(inb["counts_by_stage"].keys())
+    # Must match canonical subsequence (all 7 stages present on full dataset)
+    indices = [expected_order.index(s) for s in stages]
+    assert indices == sorted(indices)
+    assert [expected_order.index(k) for k in counts_keys] == sorted(expected_order.index(k) for k in counts_keys)
+    assert "Received, short" not in stages
+    if HAS_REAL_DATA:
+        assert stages == expected_order
+        assert counts_keys == expected_order
+        rshort = client.get("/api/inbox?as_of=2026-12-15&stage=Received%20short").json()
+        assert rshort["total_filtered"] == inb["counts_by_stage"]["Received short"]

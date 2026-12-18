@@ -803,7 +803,7 @@ def evaluate_readiness(
                 stage = "PO not raised"
                 reason = f"Need {req:.0f} {rm_uom}, only {future_stock_avail:.0f} usable in stock, and no open PO covers {shortfall_after_po:.0f} missing."
             elif shortfall_after_po > 1e-6:
-                stage = stages_seen[0] if stages_seen else "Received, short"
+                stage = stages_seen[0] if stages_seen else "Received short"
                 reason = f"Need {req:.0f}, usable {future_stock_avail:.0f}; PO covers part but {shortfall_after_po:.0f} still unplaced."
             else:
                 stage = stages_seen[0] if stages_seen else "PO raised (with supplier)"
