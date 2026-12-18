@@ -1,5 +1,20 @@
 # Changelog — Destila Factory Readiness Intelligence
 
+## `v1.0.1` — Final Polish, CEO Decision Views & CI Verification (`20 Dec 2026` submission)
+
+### Repository Cleanup, Plain-English Copy & Cross-Screen Agreement (`P0`)
+- **Repo Hygiene & Connect (`5dca336`, `d9acff8`, `52e95a2`)**: Untracked and git-ignored `00_START_HERE_Requirements.html` and `frontend/tsconfig.tsbuildinfo`, organized test imports per `backend/pyproject.toml`, verified zero forbidden tracked/historical artifacts, and updated `README.md` with GitHub/email/LinkedIn/Portfolio links plus a 1-hero + 2-column `50%` screenshot gallery (`1440×900` desktop `< 140 KB` + `390×844` mobile, verified logged-out on GitHub with `0` broken images).
+- **Inbox Stage Order (`test_inbox_stage_order`)**: Standardized stage filtering, counts, and display to exact order: `BOM not approved`, `PO not raised`, `PO awaiting approval`, `PO raised (with supplier)`, `Partly received`, `In quality check`, `Received short`.
+- **Plain Language & `10`-Second Test**: Replaced leftover user-visible statistical jargon with plain words (technical formulas tucked inside expandable `"How is this calculated?"` blocks) and added `docs/TEN_SECOND_TEST.md`.
+- **Automated Playwright Verification (`frontend/e2e/smoke.mjs`)**: Verified identical headline readiness (`31.7%`) across Overview, Morning Brief, Chase List, and What-If baseline, full `5`-click drill-down (`Month -> Day -> Order -> Product -> Part -> PO & Supplier`), and on-screen `Month = sum(Days) = sum(Orders) = sum(Products)` across `2026-11-01`, `2026-12-01`, and `2026-12-15`.
+
+### Differentiators, Back-Test Experiment & Release Packaging (`P1`–`P2`)
+- **January `"Start Now"` View (`StartNowView.tsx`, `GET /api/start-now`)**: Computes `order_by_date = earliest_build_date - lead_time` (`p90` strictly before `as_of`, flagging `"Not enough history"` when `< 5` deliveries), marks overdue items, and matches Chase List units/INR unlocks identically (`test_start_now_and_same_truck_evidence`, `test_lead_time_p90_ignores_future_receipts`).
+- **CEO Morning Brief (`MorningBriefView.tsx`) & Presenter Mode**: Added a print-ready one-pager (`Download PDF` print styles) answering both CEO questions, an Overview Track Record badge sourced dynamically from `/api/backtest`, a Presenter Mode toggle (`18px` base, secondary cards hidden, verified at `1366×768`), Same-Truck Delivery Evidence on PO detail, and a 6-step Guided Tour + About requirements map (`AboutView.tsx`).
+- **Honest Negative Back-Test Experiment**: Tested PO-stage calibration on `Oct+Nov` against `2026-12-01`; rejected per pre-committed rule because Line MAE (`17.16 > 16.20`) and Product MAE (`15.55 > 15.02`) worsened (`submission_template/03_BACKTEST.md` Section 6).
+
+---
+
 ## `v1.0.0` — Final Release & Verified Submission
 
 ### Core Engine & Data Honesty

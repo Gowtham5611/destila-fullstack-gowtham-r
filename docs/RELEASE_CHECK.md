@@ -237,3 +237,20 @@ PLAYWRIGHT SMOKE & RESPONSIVE MATRIX PASSED
 | Fresh-clone Docker + Playwright E2E (`:8080`, all tabs) | `docker compose up -d --build` (`76.5s`) + `E2E_URL=http://127.0.0.1:8080 node e2e/smoke.mjs` | `PLAYWRIGHT SMOKE & RESPONSIVE MATRIX PASSED` (`9` PNGs `55–138 KB < 400 KB`, `1440×900` + `390×844`, `0` overflow/errors) |
 | Public repo hygiene & zip audit | `git ls-files` + `git archive --format=zip --output=submission_private/08_code.zip v1.0.0` | `0` forbidden tracked/historical files; clean archive built in `submission_private/` |
 | GitHub Actions CI (`main`) & Release Tag | `git push origin main` + `git tag -a v1.0.0 && git push origin v1.0.0` | Audited after push (`backend`, `frontend`, `docker-validate`) |
+
+---
+
+## `v1.0.1` — Final Release Verification (`P0`–`P2` + Fresh Clean-Copy Run)
+
+| Item | Command | Observed Result |
+|---|---|---|
+| Backend linter (`CI` config) | `ruff check --config backend/pyproject.toml backend/app backend/tests` (in `destila-ci:py312`) | `All checks passed!` (`0` errors) |
+| Backend typecheck (`Python 3.12`) | `mypy --config-file backend/pyproject.toml backend/app` (in `destila-ci:py312`) | `Success: no issues found in 23 source files` |
+| Backend CI fixture suite (`no data/`) | `pytest -m 'not requires_data' -v backend/tests` (isolated `/tmp/ci`, no `data/`) | `35 passed, 2 deselected in 5.93s` |
+| Backend full suite (`with data/`) | `PYTHONPATH=backend python -m pytest -v backend/tests` (local Windows `Python 3.14`) | `37 passed in 111.03s` |
+| Frontend lint, typecheck, unit tests & build | `cd frontend && npm run lint && npm run typecheck && npm test -- --run && npm run build` | `eslint`: `0` errors · `tsc --noEmit`: `0` errors · `vitest`: `4 passed` (`src/test/App.test.tsx`) · `vite build`: clean (`0` errors) |
+| Playwright E2E, presenter, numbers-agree & 11 PNGs | `E2E_URL=http://127.0.0.1:15175 node frontend/e2e/smoke.mjs` | `PLAYWRIGHT SMOKE & RESPONSIVE MATRIX PASSED` · `NUMBERS_AGREE_OK 31.7%` · `DRILLDOWN_PATH_OK clicks=5` · `SCREEN_RECON_OK` (`2026-11-01`: `9040`, `2026-12-01`: `7933`, `2026-12-15`: `8001`) · `PRESENTER_MODE_OK rootFs=18px secDisplay=none` · `11` PNGs (`56–136 KB < 400 KB`) |
+| GitHub logged-out README image check | Playwright incognito `https://github.com/Gowtham5611/destila-fullstack-gowtham-r` | `ALL_GITHUB_IMAGES_OK count=18` (`0` broken images across `7` badges & `11` screenshots) |
+| Fresh-clone Docker Compose (`08_code.zip` + `data/`) | `docker compose up -d --build` (single exposed port `:8080`, `8000` occupied on host) | `DOCKER_CLEAN_OK=True elapsed_s=85.8` (healthy `postgres`, `backend`, `frontend` on `0.0.0.0:8080->80/tcp`; `HTTP 200` on `/` & `/api/health`) |
+| Git tracked & history hygiene scan | `git ls-files`, `git log --all --name-only`, `+91` phone regex scan | `FORBIDDEN_TRACKED_COUNT=0` · `HISTORY_FORBIDDEN_COUNT=0` · `WORKTREE_10DIGIT_HITS=0` · `0` phone numbers in history |
+| GitHub Actions CI (`52e95a2`) | REST API `/actions/runs/50223671093` | `status=completed conclusion=success` (`frontend`: success, `docker-validate`: success, `backend`: success) |
