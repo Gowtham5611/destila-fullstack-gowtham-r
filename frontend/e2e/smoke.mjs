@@ -6,9 +6,12 @@ const BASE_URL = process.env.E2E_URL || "http://127.0.0.1:15173";
 const ROOT = path.resolve(process.cwd(), "..");
 const SCREENS_DIR = path.join(ROOT, "docs", "screens");
 const SUB_SCREENS_DIR = path.join(ROOT, "submission_template", "07_screenshots");
+const SKIP_SCREENSHOTS = process.env.SKIP_SCREENSHOTS === "1";
 
-fs.mkdirSync(SCREENS_DIR, { recursive: true });
-fs.mkdirSync(SUB_SCREENS_DIR, { recursive: true });
+if (!SKIP_SCREENSHOTS) {
+  fs.mkdirSync(SCREENS_DIR, { recursive: true });
+  fs.mkdirSync(SUB_SCREENS_DIR, { recursive: true });
+}
 
 function findBrowser() {
   const candidates = [
@@ -76,10 +79,18 @@ async function run() {
     args: ["--no-sandbox", "--disable-gpu"],
   });
 
-  // Clean old oversized/legacy screenshots in docs/screens & submission_template/07_screenshots
-  for (const dir of [SCREENS_DIR, SUB_SCREENS_DIR]) {
-    for (const f of fs.readdirSync(dir)) {
-      if (f.endsWith(".png")) fs.unlinkSync(path.join(dir, f));
+  // Clean old oversized/legacy screenshots only when regenerating
+  if (!SKIP_SCREENSHOTS) {
+    for (const dir of [SCREENS_DIR, SUB_SCREENS_DIR]) {
+      for (const f of fs.readdirSync(dir)) {
+        if (f.endsWith(".png")) fs.unlinkSync(path.join(dir, f));
+      }
+    }
+  }
+
+  async function saveShot(targetPath) {
+    if (!SKIP_SCREENSHOTS) {
+      await page.screenshot({ path: targetPath, fullPage: false });
     }
   }
 
@@ -102,72 +113,186 @@ async function run() {
     }
   });
 
-  // Verify 1366x768 font floors & default landing state first
+  // Verify 1366x768 font floors, first-visit Guided Tour, and Presenter Mode
   await page.goto(BASE_URL, { waitUntil: "networkidle", timeout: 25000 });
   await page.waitForSelector("text=1. Can build today", { timeout: 15000 });
   await page.waitForSelector("text=As of 2026-12-15", { timeout: 15000 });
   await page.waitForSelector("text=Top 3 things to chase first", { timeout: 15000 });
+
+  // Verify Guided Tour appears on first visit, then close it cleanly
+  const tourDialog = page.locator('[aria-label="6-step guided tour"]');
+  if (await tourDialog.count()) {
+    await tourDialog.getByRole("button", { name: /Close/i }).click();
+    await page.waitForTimeout(150);
+  }
   await setTheme(page, "light");
   await assertNoOverflow(page, "Overview 1366 light");
   await assertFontSizes(page, "Overview 1366 light");
 
-  // Capture crisp 1440x900 100%-zoom gallery screenshots (all same desktop aspect ratio, <400KB)
-  await page.setViewportSize({ width: 1440, height: 900 });
+  // P1-J: Verify Presenter Mode at 1366x768 (larger typography + secondary panels hidden + no overflow)
+  const presBtn = page.getByRole("button", { name: "Presenter mode" });
+  await presBtn.click();
+  await page.waitForTimeout(150);
+  const presCheck = await page.evaluate(() => {
+    const root = document.querySelector(".presenter-mode");
+    const rootFs = root ? parseFloat(window.getComputedStyle(root).fontSize) : 0;
+    const secPanel = document.querySelector('section[aria-label="Plan scope and deferred orders"]');
+    const secDisplay = secPanel ? window.getComputedStyle(secPanel).display : "block";
+    return { hasRoot: Boolean(root), rootFs, secDisplay };
+  });
+  if (!presCheck.hasRoot || presCheck.rootFs < 17.99 || presCheck.secDisplay !== "none") {
+    throw new Error(`Presenter mode check failed at 1366x768: ${JSON.stringify(presCheck)}`);
+  }
+  await assertNoOverflow(page, "Overview 1366 presenter mode");
+  await presBtn.click();
+  await page.waitForTimeout(150);
+  console.log(`PRESENTER_MODE_OK rootFs=${presCheck.rootFs}px secDisplay=${presCheck.secDisplay}`);
 
-  // 1. Overview (1440x900 light + dark)
+  // P0-E1: Numbers Agree check across Overview, Morning Brief, Chase List, and What-If Baseline
+  const overviewPct = (await page.locator('[data-testid="overview-expected-pct"]').textContent())?.trim();
+  await page.getByRole("button", { name: "Morning Brief" }).first().click();
+  await page.waitForSelector('[data-testid="brief-expected-pct"]', { timeout: 15000 });
+  const briefPct = (await page.locator('[data-testid="brief-expected-pct"]').textContent())?.trim();
+
+  await page.getByRole("button", { name: "What to Chase" }).first().click();
+  await page.waitForSelector('[data-testid="chase-expected-pct"]', { timeout: 15000 });
+  const chaseRaw = (await page.locator('[data-testid="chase-expected-pct"]').textContent())?.trim() || "";
+  const chasePct = chaseRaw.replace(/^Readiness:\s*/i, "");
+
+  await page.getByRole("button", { name: "What-If" }).first().click();
+  await page.waitForSelector('[data-testid="sim-baseline-pct"]', { timeout: 15000 });
+  const simBaselinePct = (await page.locator('[data-testid="sim-baseline-pct"]').textContent())?.trim();
+
+  if (!overviewPct || overviewPct !== briefPct || overviewPct !== chasePct || overviewPct !== simBaselinePct) {
+    throw new Error(
+      `Readiness % mismatch across screens: overview=${overviewPct} brief=${briefPct} chase=${chasePct} sim=${simBaselinePct}`
+    );
+  }
+  console.log(`NUMBERS_AGREE_OK ${overviewPct} across Overview, Morning Brief, Chase List, What-If`);
+
+  // P0-E3: On-screen Reconciliation Month = sum(Days) = sum(Orders) = sum(Products) across 3 as_of dates
+  const parseUnitsCell = (s) => parseFloat((s || "").replace(/[^0-9.\-]/g, "")) || 0;
+  for (const [aDate, pMonth] of [
+    ["2026-11-01", "2026-11"],
+    ["2026-12-01", "2026-12"],
+    ["2026-12-15", "2026-12"],
+  ]) {
+    await page.goto(`${BASE_URL}/?as_of=${aDate}&plan=${pMonth}&tab=overview`, {
+      waitUntil: "networkidle",
+      timeout: 25000,
+    });
+    await page.evaluate(() => localStorage.setItem("destila-tour-seen", "1"));
+    await page.waitForSelector(`text=As of ${aDate}`, { timeout: 15000 });
+    await page.waitForSelector('[data-testid="overview-expected-pct"]', { timeout: 15000 });
+
+    const monthHeaderText = await page.locator("section[aria-label='Monthly Readiness Headline']").textContent();
+    const mMatch = (monthHeaderText || "").match(/2\.\s*Expected by build date[\s\S]*?([0-9,]+)\s*\/\s*[0-9,]+\s*units/i);
+    if (!mMatch) throw new Error(`Could not parse Month expected units on screen for ${aDate}/${pMonth}`);
+    const monthExpected = parseUnitsCell(mMatch[1]);
+
+    // Orders table (6th column = Expected)
+    await page.getByRole("button", { name: /^By orders/i }).click();
+    await page.waitForTimeout(100);
+    const sumOrders = await page.evaluate(() => {
+      const cells = Array.from(document.querySelectorAll("section[aria-label='Readiness breakdown table'] tbody tr td:nth-child(6)"));
+      return cells.reduce((acc, el) => acc + (parseFloat((el.textContent || "").replace(/[^0-9.\-]/g, "")) || 0), 0);
+    });
+
+    // Products table (5th column = Expected)
+    await page.getByRole("button", { name: /^By products/i }).click();
+    await page.waitForTimeout(100);
+    const sumProducts = await page.evaluate(() => {
+      const cells = Array.from(document.querySelectorAll("section[aria-label='Readiness breakdown table'] tbody tr td:nth-child(5)"));
+      return cells.reduce((acc, el) => acc + (parseFloat((el.textContent || "").replace(/[^0-9.\-]/g, "")) || 0), 0);
+    });
+
+    // Days table (4th column = Expected / Built)
+    await page.getByRole("button", { name: /^By days/i }).click();
+    await page.waitForTimeout(100);
+    const sumDays = await page.evaluate(() => {
+      const cells = Array.from(document.querySelectorAll("section[aria-label='Readiness breakdown table'] tbody tr td:nth-child(4)"));
+      return cells.reduce((acc, el) => acc + (parseFloat((el.textContent || "").replace(/[^0-9.\-]/g, "")) || 0), 0);
+    });
+
+    if (monthExpected !== sumOrders || monthExpected !== sumProducts || monthExpected !== sumDays) {
+      throw new Error(
+        `Screen reconciliation mismatch for (${aDate}, ${pMonth}): month=${monthExpected} days=${sumDays} orders=${sumOrders} products=${sumProducts}`
+      );
+    }
+    console.log(`SCREEN_RECON_OK (${aDate}, ${pMonth}): month=${monthExpected} == days=${sumDays} == orders=${sumOrders} == products=${sumProducts}`);
+  }
+
+  // Return to default landing (2026-12-15, 2026-12) at 1440x900 100% zoom for all gallery captures
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${BASE_URL}/?as_of=2026-12-15&plan=2026-12&tab=overview`, {
+    waitUntil: "networkidle",
+    timeout: 25000,
+  });
+  await page.waitForSelector("text=1. Can build today", { timeout: 15000 });
+
+  // 1. Overview (1440x900 light) + 10. Overview Dark (1440x900)
   await setTheme(page, "light");
+  await page.waitForSelector('[data-testid="track-record-badge"]', { timeout: 15000 });
   await assertNoOverflow(page, "Overview 1440 light");
-  await page.screenshot({ path: path.join(SCREENS_DIR, "01_overview.png"), fullPage: false });
-  await page.screenshot({ path: path.join(SUB_SCREENS_DIR, "01_overview.png"), fullPage: false });
+  await saveShot(path.join(SCREENS_DIR, "01_overview.png"));
+  await saveShot(path.join(SUB_SCREENS_DIR, "01_overview.png"));
 
   await setTheme(page, "dark");
   await assertNoOverflow(page, "Overview 1440 dark");
-  await page.screenshot({ path: path.join(SCREENS_DIR, "08_overview_dark.png"), fullPage: false });
-  await page.screenshot({ path: path.join(SUB_SCREENS_DIR, "06_overview_dark.png"), fullPage: false });
-
-  const sysBtn = page.getByRole("button", { name: "System theme" });
-  if (await sysBtn.count()) {
-    await sysBtn.click();
-    await page.waitForTimeout(150);
-  }
+  await saveShot(path.join(SCREENS_DIR, "10_overview_dark.png"));
   await setTheme(page, "light");
-
-  // Global search check
-  const searchInput = page.locator('input[aria-label="Global search"]');
-  if (await searchInput.count()) {
-    await searchInput.fill("PO-");
-    await page.waitForTimeout(200);
-    await searchInput.fill("");
-  }
 
   // 2. Chase List tab (1440x900 light)
   await page.getByRole("button", { name: "What to Chase" }).first().click();
   await page.waitForSelector("text=What to chase first", { timeout: 15000 });
   await assertNoOverflow(page, "Chase 1440 light");
   await assertFontSizes(page, "Chase 1440 light");
-  await page.screenshot({ path: path.join(SCREENS_DIR, "02_chase_list.png"), fullPage: false });
-  await page.screenshot({ path: path.join(SUB_SCREENS_DIR, "02_chase_list.png"), fullPage: false });
+  await saveShot(path.join(SCREENS_DIR, "02_chase_list.png"));
+  await saveShot(path.join(SUB_SCREENS_DIR, "02_chase_list.png"));
 
-  const callSheetBtn = page.getByRole("button", { name: "Buyer call sheet", exact: true });
-  if (await callSheetBtn.count()) {
-    await callSheetBtn.click();
-    await page.waitForTimeout(200);
-    await page.getByRole("button", { name: "Ranked list", exact: true }).click();
-  }
-
-  // 3. Drill-Down tab (1440x900 light)
+  // 3. Drill-Down Full 5-Click Path (P0-E2): Month -> Day -> Order -> Product -> Part -> PO -> Supplier
   await page.getByRole("button", { name: "Drill-Down" }).first().click();
-  await page.waitForSelector("text=Drill Path:", { timeout: 15000 });
-  await assertNoOverflow(page, "Drilldown 1440 light");
-  await assertFontSizes(page, "Drilldown 1440 light");
-  await page.screenshot({ path: path.join(SCREENS_DIR, "03_drilldown.png"), fullPage: false });
-  await page.screenshot({ path: path.join(SUB_SCREENS_DIR, "03_drilldown.png"), fullPage: false });
+  await page.waitForSelector("text=Pick a Build Day", { timeout: 15000 });
+  let drillClicks = 0;
 
-  const firstDayRow = page.locator("table tbody tr").first();
-  if (await firstDayRow.count()) {
-    await firstDayRow.click();
-    await page.waitForTimeout(400);
+  // Click 1: Pick future day 2026-12-16 (so Parts Needed + PO links appear)
+  const day16Btn = page.locator("button", { hasText: "2026-12-16" }).first();
+  await day16Btn.click();
+  drillClicks += 1;
+  await page.waitForSelector("text=Build Schedule for 2026-12-16", { timeout: 15000 });
+  await assertNoOverflow(page, "Drilldown Day 1440 light");
+  await assertFontSizes(page, "Drilldown Day 1440 light");
+  await saveShot(path.join(SCREENS_DIR, "03_drilldown.png"));
+  await saveShot(path.join(SUB_SCREENS_DIR, "03_drilldown.png"));
+
+  // Click 2: Click first Order button in Day schedule
+  const orderBtn = page.locator("table tbody tr td:nth-child(2) button").first();
+  await orderBtn.click();
+  drillClicks += 1;
+  await page.waitForSelector("text=Safe-to-Promise", { timeout: 15000 });
+
+  // Click 3: Click first Product button in Order schedule
+  const productBtn = page.locator("table tbody tr td:nth-child(3) button").first();
+  await productBtn.click();
+  drillClicks += 1;
+  await page.waitForSelector("text=Parts Needed for", { timeout: 15000 });
+
+  // Click 4: Click a Part button from a row that has Open PO links (or first Part button)
+  const partWithPoBtn = page.locator("table tbody tr:has(td:nth-child(8) button) td:nth-child(1) button").first();
+  await partWithPoBtn.click();
+  drillClicks += 1;
+  await page.waitForSelector("text=Purchase Orders for", { timeout: 15000 });
+
+  // Click 5: Click first PO button in Material PO table -> lands on PO & Supplier view
+  const poBtn = page.locator("table tbody tr td:nth-child(1) button").first();
+  await poBtn.click();
+  drillClicks += 1;
+  await page.waitForSelector('[data-testid="same-truck-evidence"]', { timeout: 15000 });
+  const poHeading = (await page.locator("h2").first().textContent())?.trim() || "";
+  if (!poHeading.includes("route)") || poHeading.length < 10) {
+    throw new Error(`Supplier heading missing after full drilldown: ${poHeading}`);
   }
+  console.log(`DRILLDOWN_PATH_OK clicks=${drillClicks} heading="${poHeading}"`);
 
   // 4. What-If Simulator tab (1440x900 light)
   await page.getByRole("button", { name: "What-If" }).first().click();
@@ -176,22 +301,22 @@ async function run() {
   await presetBtn.click();
   await page.waitForTimeout(800);
   await assertNoOverflow(page, "WhatIf 1440 light");
-  await page.screenshot({ path: path.join(SCREENS_DIR, "04_what_if.png"), fullPage: false });
+  await saveShot(path.join(SCREENS_DIR, "04_what_if.png"));
 
   // 5. Value Chain Inbox CEO view (1440x900 light)
   await page.getByRole("button", { name: "Value Chain Inbox" }).first().click();
   await page.waitForSelector("text=Export date: 15 Dec 2026", { timeout: 15000 });
   await assertNoOverflow(page, "Inbox 1440 light");
-  await page.screenshot({ path: path.join(SCREENS_DIR, "05_inbox_ceo.png"), fullPage: false });
-  await page.screenshot({ path: path.join(SUB_SCREENS_DIR, "04_value_chain_inbox.png"), fullPage: false });
+  await saveShot(path.join(SCREENS_DIR, "05_inbox_ceo.png"));
+  await saveShot(path.join(SUB_SCREENS_DIR, "04_value_chain_inbox.png"));
 
   // 6. Back-Test tab (1440x900 light)
   await page.getByRole("button", { name: "Back-Test" }).first().click();
-  await page.waitForSelector("text=Back-Test &", { timeout: 15000 });
+  await page.waitForSelector("text=Historical Accuracy Test", { timeout: 15000 });
   await assertNoOverflow(page, "Backtest 1440 light");
   await assertFontSizes(page, "Backtest 1440 light");
-  await page.screenshot({ path: path.join(SCREENS_DIR, "06_backtest.png"), fullPage: false });
-  await page.screenshot({ path: path.join(SUB_SCREENS_DIR, "05_backtest.png"), fullPage: false });
+  await saveShot(path.join(SCREENS_DIR, "06_backtest.png"));
+  await saveShot(path.join(SUB_SCREENS_DIR, "05_backtest.png"));
 
   // 7. Data Trust & Suppliers tab (1440x900 light)
   await page.getByRole("button", { name: "Data Trust & Suppliers" }).first().click();
@@ -199,7 +324,25 @@ async function run() {
   await page.waitForSelector("text=Model Card", { timeout: 15000 });
   await assertNoOverflow(page, "Trust 1440 light");
   await assertFontSizes(page, "Trust 1440 light");
-  await page.screenshot({ path: path.join(SCREENS_DIR, "07_trust_suppliers.png"), fullPage: false });
+  await saveShot(path.join(SCREENS_DIR, "07_trust_suppliers.png"));
+
+  // 8. January Start Now view (1440x900 light on 2027-01 plan as of 2026-12-15)
+  await page.goto(`${BASE_URL}/?as_of=2026-12-15&plan=2027-01&tab=start_now`, {
+    waitUntil: "networkidle",
+    timeout: 25000,
+  });
+  await page.waitForSelector("text=Parts Requiring PO Placement or Approval Now", { timeout: 15000 });
+  await assertNoOverflow(page, "StartNow 1440 light");
+  await saveShot(path.join(SCREENS_DIR, "08_start_now.png"));
+
+  // 9. Morning Brief CEO One-Pager (1440x900 light on 2026-12 plan as of 2026-12-15)
+  await page.goto(`${BASE_URL}/?as_of=2026-12-15&plan=2026-12&tab=morning_brief`, {
+    waitUntil: "networkidle",
+    timeout: 25000,
+  });
+  await page.waitForSelector('[data-testid="brief-expected-pct"]', { timeout: 15000 });
+  await assertNoOverflow(page, "MorningBrief 1440 light");
+  await saveShot(path.join(SCREENS_DIR, "09_morning_brief.png"));
 
   // Responsive Matrix verification across 1920x1080, 768x1024, 390x844 (light & dark)
   await page.getByRole("button", { name: "Overview" }).first().click();
@@ -218,34 +361,27 @@ async function run() {
     }
   }
 
-  // 9. Mobile Overview (390x844 light) + Mobile Inbox verification
+  // 11. Mobile Overview (390x844 light)
   await page.setViewportSize({ width: 390, height: 844 });
   await setTheme(page, "light");
   await page.locator("nav.fixed button", { hasText: "Overview" }).click();
   await page.waitForSelector("text=1. Can build today", { timeout: 15000 });
   await assertNoOverflow(page, "Overview 390 light");
-  await page.screenshot({ path: path.join(SCREENS_DIR, "09_mobile_overview.png"), fullPage: false });
-  await page.screenshot({ path: path.join(SUB_SCREENS_DIR, "07_mobile_overview.png"), fullPage: false });
-
-  await page.locator("nav.fixed button", { hasText: "Inbox" }).click();
-  await page.waitForSelector("text=Export date: 15 Dec 2026", { timeout: 15000 });
-  await assertNoOverflow(page, "Inbox 390 light");
-  await page.screenshot({ path: path.join(SUB_SCREENS_DIR, "08_mobile_inbox_light.png"), fullPage: false });
-
-  await setTheme(page, "dark");
-  await assertNoOverflow(page, "Inbox 390 dark");
+  await saveShot(path.join(SCREENS_DIR, "11_mobile_overview.png"));
 
   await browser.close();
 
-  // Verify every screenshot in docs/screens/ is strictly under 400 KB
-  const maxBytes = 400 * 1024;
-  for (const f of fs.readdirSync(SCREENS_DIR)) {
-    if (f.endsWith(".png")) {
-      const sz = fs.statSync(path.join(SCREENS_DIR, f)).size;
-      if (sz >= maxBytes) {
-        throw new Error(`Screenshot ${f} is ${sz} bytes (>= 400 KB limit)`);
+  if (!SKIP_SCREENSHOTS) {
+    // Verify every screenshot in docs/screens/ is strictly under 400 KB
+    const maxBytes = 400 * 1024;
+    for (const f of fs.readdirSync(SCREENS_DIR)) {
+      if (f.endsWith(".png")) {
+        const sz = fs.statSync(path.join(SCREENS_DIR, f)).size;
+        if (sz >= maxBytes) {
+          throw new Error(`Screenshot ${f} is ${sz} bytes (>= 400 KB limit)`);
+        }
+        console.log(`SCREENSHOT_OK ${f} ${sz} bytes`);
       }
-      console.log(`SCREENSHOT_OK ${f} ${sz} bytes`);
     }
   }
 

@@ -64,7 +64,9 @@ export function OverviewView({
     queryFn: () => api.getBacktest(data.as_of),
     staleTime: 300_000,
   });
-  const novTrack = backtestQuery.data?.windows?.["2026-11"]?.v2_out_of_sample;
+  const novTrack = backtestQuery.data?.november?.models?.find((m: any) =>
+    String(m.model_name || "").startsWith("v2")
+  );
 
   const m = data.metrics;
   const pi = data.plan_integrity;
@@ -141,7 +143,7 @@ export function OverviewView({
                   color: "var(--text-hero)",
                 }}
               >
-                How reliable is this score? In the 1 Nov test we said {Number(novTrack.headline.predicted_pct).toFixed(1)}%; {Number(novTrack.headline.actual_pct).toFixed(1)}% was built
+                How reliable is this score? In the 1 Nov test we said {Number(novTrack.predicted_pct).toFixed(1)}%; {Number(novTrack.actual_pct).toFixed(1)}% was built
               </button>
             )}
           </div>

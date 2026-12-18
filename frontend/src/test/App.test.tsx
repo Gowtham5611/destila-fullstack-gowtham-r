@@ -138,12 +138,10 @@ describe("Formatters, StatusBadge, Contrast & App Smoke Tests", () => {
         return {
           ok: true,
           json: async () => ({
-            windows: {
-              "2026-11": {
-                v2_out_of_sample: {
-                  headline: { predicted_pct: 47.6, actual_pct: 54.0 },
-                },
-              },
+            november: {
+              models: [
+                { model_name: "v2 (Calibrated)", predicted_pct: 47.6, actual_pct: 54.0 },
+              ],
             },
           }),
         } as any;
@@ -201,6 +199,7 @@ describe("Formatters, StatusBadge, Contrast & App Smoke Tests", () => {
 
     await waitFor(() => {
       expect(screen.getByText(/About 32% of 2026-12's plan/i)).toBeInTheDocument();
+      expect(screen.getByTestId("track-record-badge")).toBeInTheDocument();
     });
     expect(screen.getByText(/Manish Gupta/i)).toBeInTheDocument();
     expect(screen.getByText(/1\. Can build today/i)).toBeInTheDocument();
