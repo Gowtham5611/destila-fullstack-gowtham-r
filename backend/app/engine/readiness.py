@@ -100,6 +100,7 @@ class PlanIntegrityResult:
     active_so_score_pct: float
     carryover_catchup_built_units: float
     explanation: str
+    deferred_out_detail: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
@@ -1156,6 +1157,27 @@ def evaluate_readiness(
         f"Meanwhile, {carried_units:,.0f} units ({len(carried_over)} lines) in {data.month} are already carryovers past earlier due dates."
     )
 
+    deferred_detail: list[dict[str, Any]] = []
+    for dl in deferred_out:
+        _, dl_cust_name, _, dl_due, _ = _order_meta(dl.so_id)
+        dl_price = data.so_line_prices.get((dl.so_id, dl.fg_code))
+        deferred_detail.append(
+            {
+                "plan_line_id": dl.plan_line_id,
+                "so_id": dl.so_id,
+                "customer_name": dl_cust_name,
+                "fg_code": dl.fg_code,
+                "original_due_date": dl_due,
+                "moved_to_date": dl.build_date,
+                "planned_qty": round(dl.planned_qty, 2),
+                "value_inr": round(dl.planned_qty * dl_price, 2) if dl_price is not None else None,
+                "has_unknown_price": dl_price is None,
+            }
+        )
+    deferred_detail.sort(
+        key=lambda x: (x["original_due_date"], x["so_id"], x["moved_to_date"], x["fg_code"])
+    )
+
     plan_integrity = PlanIntegrityResult(
         reported_score_pct=totals.expected_pct,
         honest_score_pct=honest_pct,
@@ -1169,6 +1191,7 @@ def evaluate_readiness(
         active_so_score_pct=active_pct,
         carryover_catchup_built_units=round(carryover_catchup_built, 2),
         explanation=explanation,
+        deferred_out_detail=deferred_detail,
     )
 
     past_planned = sum(l.planned_qty for l in ordered_lines if l.is_past)

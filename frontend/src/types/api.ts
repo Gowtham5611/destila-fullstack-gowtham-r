@@ -14,6 +14,18 @@ export interface ReadinessMetrics {
   has_unknown_price: boolean;
 }
 
+export interface DeferredLine {
+  plan_line_id: string;
+  so_id: string;
+  customer_name: string;
+  fg_code: string;
+  original_due_date: string;
+  moved_to_date: string;
+  planned_qty: number;
+  value_inr: number | null;
+  has_unknown_price: boolean;
+}
+
 export interface PlanIntegritySummary {
   reported_score_pct: number;
   honest_score_pct: number;
@@ -27,6 +39,7 @@ export interface PlanIntegritySummary {
   active_so_score_pct: number;
   carryover_catchup_built_units: number;
   explanation: string;
+  deferred_out_detail?: DeferredLine[];
 }
 
 export interface DataConfidenceBadge {

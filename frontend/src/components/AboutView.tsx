@@ -66,6 +66,12 @@ const REQ_ROWS: Array<{ req: string; where: string; tab: TabKey; verification: s
     tab: "start_now",
     verification: "test_start_now_and_same_truck_evidence + test_lead_time_p90_ignores_future_receipts",
   },
+  {
+    req: "Shared blockers (top 5 parts & vendors), Deferred-lines list & Monday Readiness Trend",
+    where: "What to Chase (Shared blockers) & Overview (Deferred lines + How this month's score moved)",
+    tab: "overview",
+    verification: "test_extras_shared_blockers_deferred_and_trend",
+  },
 ];
 
 export function AboutView({ onNavigateTab, onStartTour }: Props) {

@@ -22,6 +22,23 @@ export function ChaseListView({ asOf, month, expectedPct, onSendToSim, onInspect
   const [groupMode, setGroupMode] = useState<"flat" | "vendor" | "part" | "callsheet">("flat");
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [openMsgId, setOpenMsgId] = useState<string | null>(null);
+  const [highlightId, setHighlightId] = useState<string | null>(null);
+
+  const jumpToAction = (actionId: string) => {
+    setOwnerFilter("");
+    setTypeFilter("");
+    setGroupMode("flat");
+    setShowMinor(true);
+    setShowAll(true);
+    setHighlightId(actionId);
+    window.setTimeout(() => {
+      const el = document.getElementById(`chase-row-${actionId}`);
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    }, 80);
+    window.setTimeout(() => setHighlightId((prev) => (prev === actionId ? null : prev)), 3000);
+  };
 
   const copyMsg = (a: ChaseAction) => {
     const txt = a.call_message || `${a.title} — unlocks +${fmtUnits(a.units_unlocked)} units.`;
@@ -38,6 +55,26 @@ export function ChaseListView({ asOf, month, expectedPct, onSendToSim, onInspect
   });
 
   const actions: ChaseAction[] = useMemo(() => query.data?.actions || [], [query.data]);
+  const sharedParts: Array<{
+    key: string;
+    label: string;
+    orders_count: number;
+    actions_count: number;
+    units_unlocked: number;
+    value_unlocked_inr: number | null;
+    top_action_id: string;
+    top_action_rank: number;
+  }> = query.data?.shared_blockers?.parts || [];
+  const sharedVendors: Array<{
+    key: string;
+    label: string;
+    orders_count: number;
+    actions_count: number;
+    units_unlocked: number;
+    value_unlocked_inr: number | null;
+    top_action_id: string;
+    top_action_rank: number;
+  }> = query.data?.shared_blockers?.vendors || [];
   const owners = useMemo(() => Array.from(new Set(actions.map((a) => a.owner))).sort(), [actions]);
   const types = useMemo(() => Array.from(new Set(actions.map((a) => a.action_type))).sort(), [actions]);
 
@@ -150,6 +187,67 @@ export function ChaseListView({ asOf, month, expectedPct, onSendToSim, onInspect
             </button>
           </div>
         </div>
+
+        {/* Shared Blockers Panel (Top 5 Parts & Top 5 Vendors) */}
+        {(sharedParts.length > 0 || sharedVendors.length > 0) && (
+          <section
+            aria-label="Shared blockers"
+            data-testid="shared-blockers-panel"
+            className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-2 no-print"
+          >
+            <div className="surface-subtle rounded-xl border p-4" style={{ borderColor: "var(--border-hair)" }}>
+              <h2 className="text-sm font-bold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
+                Shared blockers · Top 5 parts holding back orders
+              </h2>
+              <div className="mt-2.5 divide-y" style={{ borderColor: "var(--border-hair)" }}>
+                {sharedParts.map((sp) => (
+                  <div key={sp.key} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                    <div className="min-w-0">
+                      <div className="font-semibold truncate">{sp.label}</div>
+                      <div className="text-xs tabular-nums" style={{ color: "var(--text-muted)" }}>
+                        {sp.orders_count} order{sp.orders_count === 1 ? "" : "s"} · +{fmtUnits(sp.units_unlocked)} units · {fmtInr(sp.value_unlocked_inr)}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => jumpToAction(sp.top_action_id)}
+                      className="focus-ring shrink-0 rounded-lg border px-2.5 py-1 text-xs font-semibold"
+                      style={{ borderColor: "var(--accent)", color: "var(--accent-text)" }}
+                    >
+                      Action #{sp.top_action_rank} →
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="surface-subtle rounded-xl border p-4" style={{ borderColor: "var(--border-hair)" }}>
+              <h2 className="text-sm font-bold uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
+                Shared blockers · Top 5 vendors holding back orders
+              </h2>
+              <div className="mt-2.5 divide-y" style={{ borderColor: "var(--border-hair)" }}>
+                {sharedVendors.map((sv) => (
+                  <div key={sv.key} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                    <div className="min-w-0">
+                      <div className="font-semibold truncate">{sv.label}</div>
+                      <div className="text-xs tabular-nums" style={{ color: "var(--text-muted)" }}>
+                        {sv.orders_count} order{sv.orders_count === 1 ? "" : "s"} · +{fmtUnits(sv.units_unlocked)} units · {fmtInr(sv.value_unlocked_inr)}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => jumpToAction(sv.top_action_id)}
+                      className="focus-ring shrink-0 rounded-lg border px-2.5 py-1 text-xs font-semibold"
+                      style={{ borderColor: "var(--accent)", color: "var(--accent-text)" }}
+                    >
+                      Action #{sv.top_action_rank} →
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </section>
+        )}
 
         {/* Controls */}
         <div className="mt-4 flex flex-wrap items-center gap-2">
@@ -414,7 +512,11 @@ export function ChaseListView({ asOf, month, expectedPct, onSendToSim, onInspect
                 </thead>
                 <tbody className="divide-y" style={{ borderColor: "var(--border-hair)" }}>
                   {visible.map((a) => (
-                    <tr key={a.action_id}>
+                    <tr
+                      key={a.action_id}
+                      id={`chase-row-${a.action_id}`}
+                      style={highlightId === a.action_id ? { backgroundColor: "var(--accent-soft)" } : undefined}
+                    >
                       <td className="py-3 pr-3 font-mono font-bold">#{a.rank}</td>
                       <td className="py-3 pr-3">
                         <div className="flex flex-wrap items-center gap-1.5">

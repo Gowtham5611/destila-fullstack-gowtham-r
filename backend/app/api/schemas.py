@@ -20,6 +20,18 @@ class ReadinessMetrics(BaseModel):
     has_unknown_price: bool
 
 
+class DeferredLineOut(BaseModel):
+    plan_line_id: str
+    so_id: str
+    customer_name: str
+    fg_code: str
+    original_due_date: date
+    moved_to_date: date
+    planned_qty: float
+    value_inr: float | None
+    has_unknown_price: bool
+
+
 class PlanIntegritySummary(BaseModel):
     reported_score_pct: float
     honest_score_pct: float
@@ -33,6 +45,7 @@ class PlanIntegritySummary(BaseModel):
     active_so_score_pct: float
     carryover_catchup_built_units: float
     explanation: str
+    deferred_out_detail: list[DeferredLineOut] = Field(default_factory=list)
 
 
 class DataConfidenceBadge(BaseModel):

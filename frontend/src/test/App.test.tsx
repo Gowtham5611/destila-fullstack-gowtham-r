@@ -134,6 +134,23 @@ describe("Formatters, StatusBadge, Contrast & App Smoke Tests", () => {
 
   it("renders headline readiness numbers, top chase item, and theme toggle", async () => {
     globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
+      if (url.includes("/readiness/trend")) {
+        return {
+          ok: true,
+          json: async () => ({
+            as_of: "2026-12-15",
+            month: "2026-12",
+            is_plan_final: true,
+            omitted_reason: null,
+            headline_expected_pct: 31.7,
+            points: [
+              { as_of: "2026-12-07", label: "07 Dec", expected_pct: 29.5, expected_units: 7450, planned_units: 25250, can_build_today_pct: 18.2, is_selected: false },
+              { as_of: "2026-12-14", label: "14 Dec", expected_pct: 31.0, expected_units: 7828, planned_units: 25250, can_build_today_pct: 19.0, is_selected: false },
+              { as_of: "2026-12-15", label: "15 Dec", expected_pct: 31.7, expected_units: 8001, planned_units: 25250, can_build_today_pct: 19.3, is_selected: true },
+            ],
+          }),
+        } as any;
+      }
       if (url.includes("/backtest")) {
         return {
           ok: true,

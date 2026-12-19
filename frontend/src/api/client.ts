@@ -100,4 +100,9 @@ export const api = {
     fetchJson<any>(
       `${BASE}/start-now?as_of=${encodeURIComponent(asOf)}&month=${encodeURIComponent(month)}`
     ),
+
+  getReadinessTrend: (asOf: string, month: string) =>
+    fetchJson<any>(
+      `${BASE}/readiness/trend?as_of=${encodeURIComponent(asOf)}&month=${encodeURIComponent(month)}`
+    ),
 };
