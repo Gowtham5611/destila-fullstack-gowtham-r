@@ -43,7 +43,7 @@ Open **http://localhost:8080** (or `http://localhost:8090`). Backend (`8000`) an
   <tr>
     <td width="50%">
       <img src="docs/screens/02_chase_list.png" width="100%" alt="What to chase first prioritized table with unlocked units, INR value, owners, and buyer call sheet controls" />
-      <p align="center"><sub><b>Chase list</b> — Counterfactual ranking, buyer call sheet &amp; copyable supplier templates</sub></p>
+      <p align="center"><sub><b>Chase list</b> — Shared blockers (top 5 parts &amp; vendors), confidence badges &amp; call sheets</sub></p>
     </td>
     <td width="50%">
       <img src="docs/screens/03_drilldown.png" width="100%" alt="Hierarchical drill-down across month, build day, sales order, finished good, raw material, PO, and supplier" />
@@ -136,7 +136,7 @@ flowchart LR
 
 ## 2-Minute Evaluator Path
 
-1. **Overview (`?as_of=2026-12-15&plan=2026-12`)**: Read the top headline sentence, 3 KPI cards (`Can build today`, `Expected by build date`, `Likely range`), and top 3 chase actions with owners—then scroll below for `Plan Integrity` (reported vs. deferred score), `Daily Plan Spread`, `What Changed Since`, and `Allocation Policy Comparison`.
+1. **Overview (`?as_of=2026-12-15&plan=2026-12`)**: Read the top headline sentence, 3 KPI cards (`Can build today`, `Expected by build date`, `Likely range`), and top 3 chase actions with owners—then scroll below for `Plan Integrity` (with expandable **Deferred-lines list**), **How this month's score moved** (Monday readiness trend), `Daily Plan Spread`, `What Changed Since`, and `Allocation Policy Comparison`.
 2. **Drill-Down**: Click any Order (`SO-147`) or Product (`CH-60-BB`) to step cleanly across **Month &rsaquo; Day &rsaquo; Order &rsaquo; Product &rsaquo; Parts &rsaquo; PO &rsaquo; Supplier**, verifying the `Safe-to-Promise (>=90%)` pill and one-sentence `Why` explanation per line.
 3. **What to Chase First**: Switch to **What to Chase**, toggle `Group by vendor` / `Buyer call sheet`, click `Msg` or `Copy` for a supplier follow-up template, and click `Simulate` on rank `#1` (`Approve PO-4785`).
 4. **What-If Simulator**: Inspect the sticky before/after KPI strip, test one-click presets (`Supplier delivers 5 days late`), and confirm zero-override simulations match baseline identically.
@@ -152,14 +152,14 @@ flowchart LR
 | Score per month, day, order, product | `OverviewView.tsx`, `/api/dashboard`, `/api/readiness`, `readiness.py` |
 | Time travel (`as_of` any date, zero leakage) | Header `AS OF` picker, `AsOfRepository`, `test_strict_as_of_leakage_real_data` |
 | Explainable parts (BOM, stock, PO, IQC) | `DrilldownView.tsx` part table, `eval_line` bottleneck reasons, `test_engine_math.py` |
-| Ranked chase list with owners | `ChaseListView.tsx`, `/api/actions`, `chase.py`, `test_counterfactual_incremental_equals_full_rerun` |
+| Ranked chase list with owners & shared blockers | `ChaseListView.tsx`, `/api/actions`, `chase.py`, `test_counterfactual_incremental_equals_full_rerun`, `test_extras_shared_blockers_deferred_and_trend` |
 | What-If simulator (noop = baseline) | `SimulatorView.tsx`, `POST /api/simulate`, `test_simulate_noop_and_action_boost` |
 | Breadcrumb drill-down (`<= 1` click/step) | `DrilldownView.tsx`, `/orders/{id}`, `/products/{code}`, `/materials/{code}`, `/purchase-orders/{id}` |
 | Back-test (`1 Nov` & `1 Dec`, baselines) | `BacktestView.tsx`, `GET /api/backtest`, `backtest.py`, `submission_template/03_BACKTEST.md` |
 | 10-second clarity & light/dark/mobile UI | `OverviewView.tsx` (16px body / 14px tables), `e2e/smoke.mjs` across 390–1920px |
 | Numbers agree (`month = days = orders = products`) | Single rollup `_aggregate_totals`, enforced by `test_reconciliation_across_all_ui_dates` |
 | One-command startup (`docker compose up`) | `docker-compose.yml` (`bootstrap.py` -> Gunicorn -> Nginx on single `APP_PORT`) |
-| Comprehensive automated tests | `backend/tests/*` (`38` local / `36` CI fixture tests), `frontend/src/test/App.test.tsx`, `e2e/smoke.mjs` |
+| Comprehensive automated tests | `backend/tests/*` (`39` local / `37` CI fixture tests), `frontend/src/test/App.test.tsx`, `e2e/smoke.mjs` |
 | Value Chain Inbox | `InboxView.tsx`, `GET /api/inbox`, `inbox_reconcile.py`, `test_inbox_value_not_double_counted_across_parts` |
 | Data problems surfaced (`Unknown` not `0`) | `TrustAndSuppliersView.tsx`, `GET /api/data-quality`, `loader.py`, `submission_template/02_DATA_NOTES.md` |
 
@@ -188,7 +188,7 @@ All numbers below are directly measured and recorded in [docs/RELEASE_CHECK.md](
 
 | Check | Measured Output |
 |---|---|
-| **Backend CI & Local Suite** | `ruff`: 0 errors · `mypy`: 0 issues in 23 files · Linux CI (`no data/`): **36 passed, 2 deselected** · Local (`with data/`): **38 passed in 89.51s** |
+| **Backend CI & Local Suite** | `ruff`: 0 errors · `mypy`: 0 issues in 23 files · Linux CI (`no data/`): **37 passed, 2 deselected** · Local (`with data/`): **39 passed in 93.30s** |
 | **Frontend & E2E Matrix** | `eslint`: 0 errors · `tsc --noEmit`: 0 errors · `vitest`: **4/4 passed** · Playwright (`390×844`, `768×1024`, `1366×768`, `1440×900`, `1920×1080`, light/dark/system, 5-click drilldown, 4-screen number agreement, 3-date screen reconciliation) |
 | **December Live Headline (`2026-12-15`)** | `Can build today`: **19.3%** (`4,877 / 25,250` u) · `Expected`: **31.7%** (`8,001 / 25,250` u, range **28.1%–34.9%**) · Dec plan at risk: **Rs 15.45 Cr** (`+800 u` Unknown price) |
 | **Back-Test (`2026-11-01` Nov Final)** | `v0` baseline: `55.06%` vs `53.99%` actual (`+1.07 pts` bias, Line MAE `41.70`) · `v1` (*not fully OOS*): `41.47%` (`-12.52 pts`, Line MAE `33.37`) · `v2` (Oct-calibrated OOS): `47.60%` (`-6.39 pts`, Day MAE **`18.80`** vs `20.54`, Prod MAE **`23.43`** vs `33.62`) |

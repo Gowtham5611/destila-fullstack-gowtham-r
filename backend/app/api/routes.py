@@ -354,6 +354,11 @@ def warm_startup_caches(db: Session) -> dict[str, Any]:
     _warm_http_entry(db, ("diff", "2026-12-14", "2026-12-15", "2026-12"), lambda s: _build_diff(s, date(2026, 12, 14), date(2026, 12, 15), "2026-12"))
     _warm_http_entry(db, ("alloc_compare", "2026-12-15", "2026-12"), lambda s: _build_allocation_compare(s, date(2026, 12, 15), "2026-12"))
     _warm_http_entry(db, ("start_now", "2026-12-15", "2027-01"), lambda s: _build_start_now(s, date(2026, 12, 15), "2027-01"))
+    def _trend_fn(a: date, m: str) -> Callable[[Session], Any]:
+        return lambda s: _build_readiness_trend(s, a, m)
+
+    for tr_as_of, tr_m in targets:
+        _warm_http_entry(db, ("trend", tr_as_of.isoformat(), tr_m), _trend_fn(tr_as_of, tr_m))
     _warm_http_entry(db, ("sim_json", SimulateRequest(as_of=date(2026, 12, 15), month="2026-12", approve_po_ids=["PO-4785"]).model_dump_json()), lambda s: _build_simulate(s, SimulateRequest(as_of=date(2026, 12, 15), month="2026-12", approve_po_ids=["PO-4785"])))
     return {"warmed_ms": round((pytime.perf_counter() - t0) * 1000, 1), "cache": readiness_cache.stats()}
 
@@ -940,6 +945,110 @@ def _build_suppliers(db: Session, as_of_d: date, month_s: str) -> dict[str, Any]
     return {"as_of": as_of_d.isoformat(), "suppliers": suppliers}
 
 
+def _month_mondays_up_to(month_s: str, as_of_d: date) -> list[date]:
+    y, m = map(int, month_s.split("-"))
+    d = date(y, m, 1)
+    while d.weekday() != 0:  # Monday = 0
+        d += timedelta(days=1)
+    pts: list[date] = []
+    while d <= as_of_d:
+        pts.append(d)
+        d += timedelta(days=7)
+    return pts
+
+
+def _build_readiness_trend(db: Session, as_of_d: date, month_s: str) -> dict[str, Any]:
+    db_sig, persist = _db_scope(db)
+    key = ("trend", db_sig, as_of_d.isoformat(), month_s, PARAMS_VERSION)
+
+    def _compute() -> dict[str, Any]:
+        repo = AsOfRepository(db)
+        bundle = repo.get_snapshot_bundle(as_of=as_of_d, month=month_s)
+        plan_lines = bundle.plan_lines
+        is_plan_final = (
+            all(getattr(pl, "plan_status", "final") == "final" for pl in plan_lines)
+            if plan_lines
+            else True
+        )
+
+        # Always compute final point directly from _get_eval so it matches Overview headline identically.
+        head_res, _, _ = _get_eval(db, as_of_d, month_s, with_chase=False)
+        points: list[dict[str, Any]] = []
+        omitted_reason: str | None = None
+
+        if is_plan_final:
+            mondays = _month_mondays_up_to(month_s, as_of_d)
+            for md in mondays:
+                if md == as_of_d:
+                    continue
+                r, _, _ = _get_eval(db, md, month_s, with_chase=False)
+                points.append(
+                    {
+                        "as_of": md.isoformat(),
+                        "label": md.strftime("%d %b"),
+                        "expected_pct": round(r.totals.expected_pct, 2),
+                        "expected_units": round(r.totals.expected_units, 2),
+                        "planned_units": round(r.totals.planned_units, 2),
+                        "can_build_today_pct": (
+                            round(r.totals.can_build_today_pct, 2)
+                            if r.totals.can_build_today_pct is not None
+                            else None
+                        ),
+                        "is_selected": False,
+                    }
+                )
+            if not mondays:
+                omitted_reason = (
+                    f"No Monday of {month_s} occurred on or before {as_of_d}, so only the current point is shown."
+                )
+        else:
+            omitted_reason = (
+                f"The {month_s} plan is marked draft (not final), so earlier Monday trend points are omitted until the plan is finalised."
+            )
+
+        points.append(
+            {
+                "as_of": as_of_d.isoformat(),
+                "label": as_of_d.strftime("%d %b"),
+                "expected_pct": round(head_res.totals.expected_pct, 2),
+                "expected_units": round(head_res.totals.expected_units, 2),
+                "planned_units": round(head_res.totals.planned_units, 2),
+                "can_build_today_pct": (
+                    round(head_res.totals.can_build_today_pct, 2)
+                    if head_res.totals.can_build_today_pct is not None
+                    else None
+                ),
+                "is_selected": True,
+            }
+        )
+
+        return {
+            "as_of": as_of_d.isoformat(),
+            "month": month_s,
+            "is_plan_final": is_plan_final,
+            "omitted_reason": omitted_reason,
+            "headline_expected_pct": round(head_res.totals.expected_pct, 2),
+            "points": points,
+        }
+
+    return readiness_cache.get_or_compute(key, _compute, persist_disk=persist)
+
+
+@router.get("/readiness/trend")
+async def get_readiness_trend(
+    request: Request,
+    as_of: str | None = Query(default=None),
+    month: str | None = Query(default=None),
+) -> Any:
+    as_of_d = _parse_as_of(as_of)
+    month_s = _default_month(as_of_d, month)
+    return await _async_cached_json(
+        request,
+        ("trend", as_of_d.isoformat(), month_s),
+        lambda db: _build_readiness_trend(db, as_of_d, month_s),
+    )
+
+
 @router.get("/suppliers")
 async def get_suppliers(
     request: Request,
@@ -953,10 +1062,92 @@ async def get_suppliers(
     )
 
 
+def _build_shared_blockers(actions: list[ChaseAction]) -> dict[str, list[dict[str, Any]]]:
+    """Top 5 parts and top 5 vendors holding back the most unique orders across chase actions."""
+    parts_map: dict[str, dict[str, Any]] = {}
+    vendors_map: dict[str, dict[str, Any]] = {}
+
+    for a in actions:
+        if a.rm_code:
+            entry = parts_map.setdefault(
+                a.rm_code,
+                {
+                    "key": a.rm_code,
+                    "label": f"{a.rm_code} · {a.rm_name or a.rm_code}",
+                    "orders": set(),
+                    "units_unlocked": 0.0,
+                    "value_unlocked_inr": 0.0,
+                    "saw_value": False,
+                    "actions_count": 0,
+                    "top_action_id": a.action_id,
+                    "top_action_rank": a.rank,
+                    "top_action_title": a.title,
+                },
+            )
+            entry["orders"].update(a.affected_orders)
+            entry["units_unlocked"] += a.units_unlocked
+            if a.value_unlocked_inr is not None:
+                entry["saw_value"] = True
+                entry["value_unlocked_inr"] += a.value_unlocked_inr
+            entry["actions_count"] += 1
+
+        if a.vendor_id:
+            ventry = vendors_map.setdefault(
+                a.vendor_id,
+                {
+                    "key": a.vendor_id,
+                    "label": a.vendor_name or a.vendor_id,
+                    "orders": set(),
+                    "units_unlocked": 0.0,
+                    "value_unlocked_inr": 0.0,
+                    "saw_value": False,
+                    "actions_count": 0,
+                    "top_action_id": a.action_id,
+                    "top_action_rank": a.rank,
+                    "top_action_title": a.title,
+                },
+            )
+            ventry["orders"].update(a.affected_orders)
+            ventry["units_unlocked"] += a.units_unlocked
+            if a.value_unlocked_inr is not None:
+                ventry["saw_value"] = True
+                ventry["value_unlocked_inr"] += a.value_unlocked_inr
+            ventry["actions_count"] += 1
+
+    def _finalize(src: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+        rows = [
+            {
+                "key": v["key"],
+                "label": v["label"],
+                "orders_count": len(v["orders"]),
+                "orders": sorted(v["orders"]),
+                "actions_count": v["actions_count"],
+                "units_unlocked": round(v["units_unlocked"], 2),
+                "value_unlocked_inr": round(v["value_unlocked_inr"], 2) if v["saw_value"] else None,
+                "top_action_id": v["top_action_id"],
+                "top_action_rank": v["top_action_rank"],
+                "top_action_title": v["top_action_title"],
+            }
+            for v in src.values()
+        ]
+        rows.sort(
+            key=lambda r: (
+                -r["orders_count"],
+                -(r["value_unlocked_inr"] or 0.0),
+                -r["units_unlocked"],
+                r["key"],
+            )
+        )
+        return rows[:5]
+
+    return {"parts": _finalize(parts_map), "vendors": _finalize(vendors_map)}
+
+
 def _build_actions(
     db: Session, as_of_d: date, month_s: str, owner: str | None, action_type: str | None, limit: int | None, offset: int
 ) -> dict[str, Any]:
     _, actions, _ = _get_eval(db, as_of_d, month_s, with_chase=True)
+    shared = _build_shared_blockers(actions)
     out = [_to_action_out(a).model_dump() for a in actions]
     if owner:
         out = [x for x in out if x["owner"] == owner]
@@ -964,7 +1155,13 @@ def _build_actions(
         out = [x for x in out if x["action_type"] == action_type]
     total = len(out)
     sliced = out[offset : offset + limit] if limit is not None else out[offset:]
-    return {"as_of": as_of_d.isoformat(), "month": month_s, "total": total, "actions": sliced}
+    return {
+        "as_of": as_of_d.isoformat(),
+        "month": month_s,
+        "total": total,
+        "actions": sliced,
+        "shared_blockers": shared,
+    }
 
 
 @router.get("/actions")

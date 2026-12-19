@@ -268,10 +268,29 @@ async function run() {
   await saveShot(path.join(SCREENS_DIR, "10_overview_dark.png"));
   await setTheme(page, "light");
 
+  // Extras verification on Overview: Readiness Trend final point == headline & Deferred Lines expandable list
+  await page.waitForSelector('[data-testid="trend-final-pct"]', { timeout: 15000 });
+  const trendText = (await page.locator('[data-testid="trend-final-pct"]').textContent())?.trim() || "";
+  if (!overviewPct || !trendText.endsWith(overviewPct)) {
+    throw new Error(`Readiness trend final point mismatch: overview=${overviewPct} trend=${trendText}`);
+  }
+  console.log(`TREND_FINAL_OK ${trendText}`);
+  const defSummary = page.locator('[data-testid="deferred-lines-details"] summary');
+  if (await defSummary.count()) {
+    await defSummary.click();
+    await page.waitForSelector('[data-testid="deferred-lines-details"] table tbody tr', { timeout: 5000 });
+    await assertFontSizes(page, "Overview deferred lines 1440 light");
+    const defCount = await page.locator('[data-testid="deferred-lines-details"] table tbody tr').count();
+    console.log(`DEFERRED_LINES_OK rows=${defCount}`);
+    await defSummary.click();
+  }
+
   // 2. Chase List tab (1440x900 light)
   await page.getByRole("button", { name: "What to Chase" }).first().click();
   await page.waitForSelector("text=What to chase first", { timeout: 15000 });
+  await page.waitForSelector('[data-testid="shared-blockers-panel"]', { timeout: 10000 });
   await page.waitForSelector("table >> text=Confidence:", { timeout: 10000 });
+  console.log("SHARED_BLOCKERS_OK");
   await assertNoOverflow(page, "Chase 1440 light");
   await assertFontSizes(page, "Chase 1440 light");
   await saveShot(path.join(SCREENS_DIR, "02_chase_list.png"));

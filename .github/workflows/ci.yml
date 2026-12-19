@@ -2,7 +2,7 @@ name: Destila CI Quality Gates
 
 on:
   push:
-    branches: [main, master]
+    branches: [main, master, extras]
   pull_request:
 
 jobs:

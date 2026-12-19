@@ -1,134 +1,134 @@
 {
-  "host": "http://127.0.0.1:18001",
+  "host": "http://127.0.0.1:18000",
   "virtual_users": 100,
   "client_processes": 4,
-  "duration_s": 22.39,
-  "total_requests": 2929,
-  "rps": 130.8,
+  "duration_s": 21.24,
+  "total_requests": 6054,
+  "rps": 285.0,
   "total_errors": 0,
   "error_rate_pct": 0.0,
-  "overall_p50_ms": 313.3,
-  "overall_p95_ms": 765.6,
+  "overall_p50_ms": 12.1,
+  "overall_p95_ms": 42.0,
   "endpoints": [
     {
       "endpoint": "GET /api/actions",
-      "count": 349,
+      "count": 734,
       "errors": 0,
       "error_pct": 0.0,
-      "p50_ms": 309.2,
-      "p95_ms": 748.8,
-      "p99_ms": 1085.8,
-      "max_ms": 2306.0
+      "p50_ms": 11.8,
+      "p95_ms": 44.4,
+      "p99_ms": 71.1,
+      "max_ms": 122.7
     },
     {
       "endpoint": "GET /api/backtest",
-      "count": 154,
+      "count": 378,
       "errors": 0,
       "error_pct": 0.0,
-      "p50_ms": 324.1,
-      "p95_ms": 967.4,
-      "p99_ms": 1516.7,
-      "max_ms": 2010.1
+      "p50_ms": 11.2,
+      "p95_ms": 40.1,
+      "p99_ms": 88.5,
+      "max_ms": 107.6
     },
     {
       "endpoint": "GET /api/dashboard (cached)",
-      "count": 783,
+      "count": 1534,
       "errors": 0,
       "error_pct": 0.0,
-      "p50_ms": 307.7,
-      "p95_ms": 746.8,
-      "p99_ms": 1073.7,
-      "max_ms": 2438.6
+      "p50_ms": 11.8,
+      "p95_ms": 40.9,
+      "p99_ms": 82.1,
+      "max_ms": 206.7
     },
     {
       "endpoint": "GET /api/data-quality",
-      "count": 164,
+      "count": 394,
       "errors": 0,
       "error_pct": 0.0,
-      "p50_ms": 325.6,
-      "p95_ms": 769.0,
-      "p99_ms": 1004.2,
-      "max_ms": 2109.9
+      "p50_ms": 11.5,
+      "p95_ms": 34.4,
+      "p99_ms": 77.9,
+      "max_ms": 154.6
     },
     {
       "endpoint": "GET /api/inbox",
-      "count": 201,
+      "count": 408,
       "errors": 0,
       "error_pct": 0.0,
-      "p50_ms": 322.6,
-      "p95_ms": 650.7,
-      "p99_ms": 919.5,
-      "max_ms": 991.4
+      "p50_ms": 12.2,
+      "p95_ms": 37.6,
+      "p99_ms": 68.6,
+      "max_ms": 116.1
     },
     {
       "endpoint": "GET /api/inbox (filtered)",
-      "count": 186,
+      "count": 376,
       "errors": 0,
       "error_pct": 0.0,
-      "p50_ms": 304.3,
-      "p95_ms": 668.9,
-      "p99_ms": 882.0,
-      "max_ms": 899.2
+      "p50_ms": 13.0,
+      "p95_ms": 43.7,
+      "p99_ms": 116.9,
+      "max_ms": 143.6
     },
     {
       "endpoint": "GET /api/orders",
-      "count": 189,
+      "count": 375,
       "errors": 0,
       "error_pct": 0.0,
-      "p50_ms": 298.0,
-      "p95_ms": 733.3,
-      "p99_ms": 986.6,
-      "max_ms": 1156.9
+      "p50_ms": 12.1,
+      "p95_ms": 48.1,
+      "p99_ms": 83.1,
+      "max_ms": 120.0
     },
     {
       "endpoint": "GET /api/orders/{id}",
-      "count": 190,
+      "count": 382,
       "errors": 0,
       "error_pct": 0.0,
-      "p50_ms": 321.6,
-      "p95_ms": 814.8,
-      "p99_ms": 1191.3,
-      "max_ms": 1457.7
+      "p50_ms": 12.1,
+      "p95_ms": 44.8,
+      "p99_ms": 111.6,
+      "max_ms": 133.3
     },
     {
       "endpoint": "GET /api/products/{code}",
-      "count": 163,
+      "count": 355,
       "errors": 0,
       "error_pct": 0.0,
-      "p50_ms": 328.9,
-      "p95_ms": 764.5,
-      "p99_ms": 1173.8,
-      "max_ms": 1807.0
+      "p50_ms": 12.6,
+      "p95_ms": 42.5,
+      "p99_ms": 76.3,
+      "max_ms": 143.4
     },
     {
       "endpoint": "GET /api/readiness/days",
-      "count": 165,
+      "count": 360,
       "errors": 0,
       "error_pct": 0.0,
-      "p50_ms": 338.5,
-      "p95_ms": 726.0,
-      "p99_ms": 1006.5,
-      "max_ms": 1007.9
+      "p50_ms": 12.6,
+      "p95_ms": 53.0,
+      "p99_ms": 102.9,
+      "max_ms": 136.4
     },
     {
       "endpoint": "GET /api/suppliers",
-      "count": 201,
+      "count": 389,
       "errors": 0,
       "error_pct": 0.0,
-      "p50_ms": 303.0,
-      "p95_ms": 768.0,
-      "p99_ms": 1267.8,
-      "max_ms": 1965.6
+      "p50_ms": 12.1,
+      "p95_ms": 39.5,
+      "p99_ms": 82.5,
+      "max_ms": 142.4
     },
     {
       "endpoint": "POST /api/simulate",
-      "count": 184,
+      "count": 369,
       "errors": 0,
       "error_pct": 0.0,
-      "p50_ms": 296.4,
-      "p95_ms": 747.0,
-      "p99_ms": 1139.2,
-      "max_ms": 1611.2
+      "p50_ms": 13.1,
+      "p95_ms": 46.7,
+      "p99_ms": 75.0,
+      "max_ms": 229.9
     }
   ]
 }

@@ -5,6 +5,8 @@ import {
   CartesianGrid,
   ComposedChart,
   Legend,
+  Line,
+  LineChart,
   ReferenceLine,
   ResponsiveContainer,
   Tooltip,
@@ -67,6 +69,25 @@ export function OverviewView({
   const novTrack = backtestQuery.data?.november?.models?.find((m: any) =>
     String(m.model_name || "").startsWith("v2")
   );
+
+  const trendQuery = useQuery({
+    queryKey: ["readiness-trend", data.as_of, data.month],
+    queryFn: () => api.getReadinessTrend(data.as_of, data.month),
+    staleTime: 60_000,
+  });
+  const trendPoints: Array<{
+    as_of: string;
+    label: string;
+    expected_pct: number;
+    expected_units: number;
+    planned_units: number;
+    can_build_today_pct: number | null;
+    is_selected: boolean;
+  }> = trendQuery.data?.points || [];
+  const deferredLines = data.plan_integrity.deferred_out_detail || [];
+  const deferredQtySum = deferredLines.reduce((acc, dl) => acc + dl.planned_qty, 0);
+  const deferredKnownValSum = deferredLines.reduce((acc, dl) => acc + (dl.value_inr ?? 0), 0);
+  const deferredUnknownValCount = deferredLines.filter((dl) => dl.has_unknown_price || dl.value_inr === null).length;
 
   const m = data.metrics;
   const pi = data.plan_integrity;
@@ -370,7 +391,135 @@ export function OverviewView({
                 </div>
               </div>
             </div>
+            {deferredLines.length > 0 && (
+              <details data-testid="deferred-lines-details" className="mt-3 pt-3 border-t" style={{ borderColor: "var(--accent)" }}>
+                <summary className="cursor-pointer text-sm font-semibold">
+                  Show {deferredLines.length} deferred lines ({fmtUnits(deferredQtySum)} units) — is it fair to move a hard build to next month?
+                </summary>
+                <div className="mt-3 overflow-x-auto rounded-xl border bg-[var(--bg-surface)] p-2" style={{ borderColor: "var(--border-hair)", color: "var(--text-ink)" }}>
+                  <table className="w-full text-left text-sm">
+                    <thead className="border-b text-sm uppercase" style={{ borderColor: "var(--border-hair)", color: "var(--text-muted)" }}>
+                      <tr>
+                        <th className="py-2 pr-3">Sales Order</th>
+                        <th className="py-2 pr-3">Customer</th>
+                        <th className="py-2 pr-3">Original Due</th>
+                        <th className="py-2 pr-3">Moved To</th>
+                        <th className="py-2 pr-3 text-right">Qty</th>
+                        <th className="py-2 text-right">Value</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y" style={{ borderColor: "var(--border-hair)" }}>
+                      {deferredLines.map((dl) => (
+                        <tr key={dl.plan_line_id}>
+                          <td className="py-2 pr-3 font-mono font-semibold whitespace-nowrap">{dl.so_id}</td>
+                          <td className="py-2 pr-3">{dl.customer_name}</td>
+                          <td className="py-2 pr-3 tabular-nums whitespace-nowrap">{dl.original_due_date}</td>
+                          <td className="py-2 pr-3 tabular-nums whitespace-nowrap" style={{ color: "var(--text-muted)" }}>{dl.moved_to_date}</td>
+                          <td className="py-2 pr-3 text-right tabular-nums">{fmtUnits(dl.planned_qty)}</td>
+                          <td className="py-2 text-right tabular-nums whitespace-nowrap">
+                            {dl.has_unknown_price || dl.value_inr === null ? "Unknown" : fmtInr(dl.value_inr)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot className="border-t font-bold" style={{ borderColor: "var(--border-hair)" }}>
+                      <tr>
+                        <td className="py-2 pr-3" colSpan={4}>
+                          Total ({deferredLines.length} lines moved to next month)
+                        </td>
+                        <td className="py-2 pr-3 text-right tabular-nums">{fmtUnits(deferredQtySum)}</td>
+                        <td className="py-2 text-right tabular-nums">
+                          {deferredUnknownValCount > 0 && deferredKnownValSum === 0
+                            ? "Unknown"
+                            : `${fmtInr(deferredKnownValSum)}${deferredUnknownValCount > 0 ? ` (+${deferredUnknownValCount} Unknown)` : ""}`}
+                        </td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              </details>
+            )}
           </div>
+        )}
+      </section>
+
+      {/* BELOW THE FOLD: Readiness Trend ("How this month's score moved") */}
+      <section aria-label="Readiness trend chart" data-testid="readiness-trend-card" className="presenter-hide surface-card rounded-2xl p-5 shadow-sm">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-lg font-semibold">How this month&apos;s score moved ({data.month})</h3>
+            <p className="text-sm" style={{ color: "var(--text-muted)" }}>
+              Readiness as of each Monday from the first Monday of {data.month} up to {data.as_of}.
+              {trendQuery.data?.omitted_reason && (
+                <> <strong>{trendQuery.data.omitted_reason}</strong></>
+              )}
+            </p>
+          </div>
+          {trendPoints.length > 0 && (
+            <span
+              data-testid="trend-final-pct"
+              className="surface-subtle rounded-full px-3 py-1 text-sm font-semibold tabular-nums"
+            >
+              Latest ({trendPoints[trendPoints.length - 1].as_of}): {fmtPct(trendPoints[trendPoints.length - 1].expected_pct)}
+            </span>
+          )}
+        </div>
+        {trendPoints.length > 0 ? (
+          <div className="h-56 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={trendPoints} margin={{ top: 10, right: 20, left: 4, bottom: 8 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--border-hair)" />
+                <XAxis dataKey="label" tick={{ fill: "var(--text-muted)", fontSize: 12 }} />
+                <YAxis
+                  domain={[0, 100]}
+                  tickFormatter={(v) => `${v}%`}
+                  tick={{ fill: "var(--text-muted)", fontSize: 12 }}
+                  width={44}
+                />
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: "var(--bg-surface)",
+                    borderColor: "var(--border-hair)",
+                    color: "var(--text-ink)",
+                    borderRadius: "10px",
+                    fontSize: "13px",
+                  }}
+                  formatter={(value: any, name: any) =>
+                    value === null || value === undefined ? ["Unknown", name] : [`${Number(value).toFixed(1)}%`, name]
+                  }
+                />
+                <Legend wrapperStyle={{ fontSize: "13px" }} />
+                <Line
+                  type="monotone"
+                  dataKey="expected_pct"
+                  name="Expected by build date"
+                  stroke="var(--accent)"
+                  strokeWidth={2.5}
+                  dot={{ r: 5 }}
+                  activeDot={{ r: 7 }}
+                />
+                <Line
+                  type="monotone"
+                  dataKey="can_build_today_pct"
+                  name="Can build today"
+                  stroke="var(--text-muted)"
+                  strokeWidth={2}
+                  strokeDasharray="4 4"
+                  dot={{ r: 4 }}
+                  connectNulls={false}
+                />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        ) : (
+          <div className="text-sm" style={{ color: "var(--text-muted)" }}>
+            Loading Monday trend points...
+          </div>
+        )}
+        {trendQuery.data?.is_plan_final && trendPoints.length > 1 && (
+          <p className="mt-2 text-xs" style={{ color: "var(--text-muted)" }}>
+            Earlier Monday points evaluate the final {data.month} schedule using only data recorded before each Monday (no separate plan-publication date exists in the ERP export).
+          </p>
         )}
       </section>
 

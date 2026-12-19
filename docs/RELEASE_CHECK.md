@@ -268,3 +268,17 @@ PLAYWRIGHT SMOKE & RESPONSIVE MATRIX PASSED
 | Frontend lint, typecheck & unit tests | `cd frontend && npm run lint && npm run typecheck && npm test -- --run` | `eslint`: `0` errors · `tsc --noEmit`: `0` errors · `vitest`: `4 passed` |
 | Playwright E2E, single-row header & 11 PNGs | `E2E_URL=http://127.0.0.1:15177 node frontend/e2e/smoke.mjs` | `HEADER_SINGLE_ROW_OK` (`1280px` & `1366px`, `height=36px`, `hasBonus=false`), `PLAYWRIGHT SMOKE & RESPONSIVE MATRIX PASSED`, `11` PNGs (`56–152 KB < 400 KB`) |
 | Final freeze tag, zip & Docker check | `git tag v1.0.2`, `08_code.zip`, `docker compose up -d --build`, logged-out GitHub check & final CI | Executed at freeze commit and recorded below / verified live |
+
+---
+
+## `v1.1.0` — Extras Branch (`extras`) Merge Gate Verification (`20 Dec 2026`)
+
+| Gate | Command / Check | Observed Result |
+|---|---|---|
+| Backend linter (`CI` config) | `ruff check --config backend/pyproject.toml backend/app backend/tests` | `All checks passed!` (`0` errors) |
+| Backend typecheck & CI fixture suite | GitHub Actions Run `#14` on branch `extras` (`b4dff92`, `no data/`) | `completed successfully` (`46s`, `mypy` + `ruff` + `pytest` + `frontend` + `docker-validate`) |
+| Backend full suite (`with data/`) | `PYTHONPATH=backend python -m pytest -v backend/tests` (`Python 3.14`) | `39 passed in 93.30s` (incl. `test_extras_shared_blockers_deferred_and_trend`) |
+| Frontend lint, typecheck, unit & build | `cd frontend && npm run lint && npm run typecheck && npm test -- --run && npm run build` | `eslint`: `0` errors · `tsc --noEmit`: `0` errors · `vitest`: `4 passed` · `vite build`: clean (`20.88s`) |
+| Playwright E2E + new extras checks | `E2E_URL=http://127.0.0.1:15178 node frontend/e2e/smoke.mjs` | `HEADER_SINGLE_ROW_OK` (`1280px`/`1366px`, `hasBonus=false`), `NUMBERS_AGREE_OK 31.7%`, `TREND_FINAL_OK Latest (2026-12-15): 31.7%`, `DEFERRED_LINES_OK rows=41`, `SHARED_BLOCKERS_OK`, `DRILLDOWN_PATH_OK clicks=5`, `11` PNGs (`56–145 KB < 400 KB`) |
+| 100-VU Load Test (`<= +20%` vs `v1.0.2` `101.4 ms`) | `python scripts/load_test.py --host http://127.0.0.1:18000 --users 100 --procs 4 --duration 20` | `6,054` reqs, `285.0 req/s`, `0.0%` errors, p50 **`12.1 ms`**, p95 **`42.0 ms`** (`2.4x` faster than `101.4 ms` baseline) |
+| Fresh-clone Docker Compose (`< 3 min`) | `git archive extras` + `data/` -> `docker compose up -d --build` (`:8080`) | `DOCKER_EXTRAS_OK=True elapsed_s=49` (`49 s < 180 s`, `HTTP 200` on `/` & `/api/health`) |

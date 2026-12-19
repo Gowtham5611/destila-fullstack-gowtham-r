@@ -214,3 +214,54 @@ def test_chase_confidence_and_affected_orders(client):
         if a["action_type"] == "Raise PO":
             assert a["confidence"] == "Low"
 
+
+def test_extras_shared_blockers_deferred_and_trend(client):
+    # 1. Shared blockers on /api/actions
+    act_resp = client.get("/api/actions?as_of=2026-12-15&month=2026-12").json()
+    acts = act_resp["actions"]
+    acts_by_id = {a["action_id"]: a for a in acts}
+    sb = act_resp["shared_blockers"]
+    assert len(sb["parts"]) <= 5
+    assert len(sb["vendors"]) <= 5
+    for bucket_name, key_field in (("parts", "rm_code"), ("vendors", "vendor_id")):
+        for row in sb[bucket_name]:
+            assert row["orders_count"] == len(row["orders"])
+            assert row["top_action_id"] in acts_by_id
+            matching = [a for a in acts if a[key_field] == row["key"]]
+            union_orders = {so for a in matching for so in a["affected_orders"]}
+            assert row["orders_count"] == len(union_orders)
+            assert row["actions_count"] == len(matching)
+
+    # 2. Deferred-lines list reconciles with Plan Integrity totals
+    dash = client.get("/api/dashboard?as_of=2026-12-15&month=2026-12").json()
+    pi = dash["plan_integrity"]
+    detail = pi["deferred_out_detail"]
+    assert len(detail) == pi["deferred_out_lines"]
+    assert round(sum(d["planned_qty"] for d in detail), 2) == round(pi["deferred_out_units"], 2)
+    for d in detail:
+        assert d["original_due_date"] <= "2026-12-31"
+        assert d["moved_to_date"].startswith("2027-01-")
+        if d["has_unknown_price"]:
+            assert d["value_inr"] is None
+
+    # 3. Readiness trend final point matches headline & respects as_of / draft status
+    tr = client.get("/api/readiness/trend?as_of=2026-12-15&month=2026-12").json()
+    assert tr["points"][-1]["as_of"] == "2026-12-15"
+    assert tr["points"][-1]["expected_pct"] == round(dash["metrics"]["expected_pct"], 2)
+    assert tr["headline_expected_pct"] == round(dash["metrics"]["expected_pct"], 2)
+    assert all(pt["as_of"] <= "2026-12-15" for pt in tr["points"])
+    if HAS_REAL_DATA:
+        assert [pt["as_of"] for pt in tr["points"]] == ["2026-12-07", "2026-12-14", "2026-12-15"]
+        # Nov 1 is Sunday before first Monday (Nov 2) -> single point + honest note
+        tr_nov = client.get("/api/readiness/trend?as_of=2026-11-01&month=2026-11").json()
+        nov_dash = client.get("/api/dashboard?as_of=2026-11-01&month=2026-11").json()
+        assert len(tr_nov["points"]) == 1
+        assert tr_nov["points"][0]["expected_pct"] == round(nov_dash["metrics"]["expected_pct"], 2)
+        assert tr_nov["omitted_reason"]
+        # Jan 2027 is draft -> omits earlier points + honest note
+        tr_jan = client.get("/api/readiness/trend?as_of=2026-12-15&month=2027-01").json()
+        jan_dash = client.get("/api/dashboard?as_of=2026-12-15&month=2027-01").json()
+        assert tr_jan["is_plan_final"] is False
+        assert tr_jan["points"][-1]["expected_pct"] == round(jan_dash["metrics"]["expected_pct"], 2)
+        assert "draft" in tr_jan["omitted_reason"].lower()
+
