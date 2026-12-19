@@ -354,12 +354,11 @@ def warm_startup_caches(db: Session) -> dict[str, Any]:
     _warm_http_entry(db, ("diff", "2026-12-14", "2026-12-15", "2026-12"), lambda s: _build_diff(s, date(2026, 12, 14), date(2026, 12, 15), "2026-12"))
     _warm_http_entry(db, ("alloc_compare", "2026-12-15", "2026-12"), lambda s: _build_allocation_compare(s, date(2026, 12, 15), "2026-12"))
     _warm_http_entry(db, ("start_now", "2026-12-15", "2027-01"), lambda s: _build_start_now(s, date(2026, 12, 15), "2027-01"))
+    def _trend_fn(a: date, m: str) -> Callable[[Session], Any]:
+        return lambda s: _build_readiness_trend(s, a, m)
+
     for tr_as_of, tr_m in targets:
-        _warm_http_entry(
-            db,
-            ("trend", tr_as_of.isoformat(), tr_m),
-            lambda s, a=tr_as_of, m=tr_m: _build_readiness_trend(s, a, m),
-        )
+        _warm_http_entry(db, ("trend", tr_as_of.isoformat(), tr_m), _trend_fn(tr_as_of, tr_m))
     _warm_http_entry(db, ("sim_json", SimulateRequest(as_of=date(2026, 12, 15), month="2026-12", approve_po_ids=["PO-4785"]).model_dump_json()), lambda s: _build_simulate(s, SimulateRequest(as_of=date(2026, 12, 15), month="2026-12", approve_po_ids=["PO-4785"])))
     return {"warmed_ms": round((pytime.perf_counter() - t0) * 1000, 1), "cache": readiness_cache.stats()}
 
