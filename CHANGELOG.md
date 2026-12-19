@@ -1,5 +1,14 @@
 # Changelog — Destila Factory Readiness Intelligence
 
+## `v1.1.0` — Shared Blockers, Deferred-Lines List & Monday Readiness Trend (`20 Dec 2026`)
+
+- **Shared Blockers (`ChaseListView.tsx`, `/api/actions`)**: Added a `"Shared blockers"` panel showing the Top 5 parts and Top 5 vendors holding back the most unique orders across chase actions (deduplicated order counts, units, INR value unlocked, and one-click `Action #R →` jump links).
+- **Deferred-Lines List (`OverviewView.tsx`, `readiness.py`, `schemas.py`)**: Added an expandable list under the reported-vs-deferred score (`41` lines / `4,350` units in December) showing sales order, customer, original due date, moved-to date, qty, and INR value (`Unknown` where price is missing), reconciling identically to `deferred_out_units` and `deferred_out_lines`.
+- **Readiness Trend (`OverviewView.tsx`, `GET /api/readiness/trend`)**: Added `"How this month's score moved"` showing readiness as of each Monday from the first Monday of the plan month up to `as_of`, precomputed & warmed via `SingleFlightCache`, omitting earlier points with a plain-English note when the plan is draft or before the first Monday, and guaranteeing the final point matches the headline score.
+- **Verification**: All merge gates passed on branch `extras` (`b4dff92`, Actions Run `#14` green in `46s`; `39/39` local `pytest`; `100`-VU load test `p95 = 42.0 ms` vs `101.4 ms` baseline; fresh-clone `docker compose up -d --build` in `49 s`; Playwright `TREND_FINAL_OK`, `DEFERRED_LINES_OK rows=41`, `SHARED_BLOCKERS_OK`, `HEADER_SINGLE_ROW_OK`, `NUMBERS_AGREE_OK`).
+
+---
+
 ## `v1.0.2` — Code Freeze, Single-Row Header, Chase Confidence & Clean Pack (`20 Dec 2026` submission)
 
 - **UI & Navigation Polish (`bd03fd4`)**: Removed the `"Bonus"` badge/word across the UI and README tab names (standardizing on `"Value Chain Inbox"`), fixed the desktop header (`>= 1280px`) onto one single non-wrapping row (`logo`, full search input placeholder, `as_of`, `plan`, quick dates, `Presenter`, `Tour`, `Theme`) with clean collapsed controls menu below `1280px`, and tightened mobile (`390×844`) header spacing for `0` horizontal overflow.

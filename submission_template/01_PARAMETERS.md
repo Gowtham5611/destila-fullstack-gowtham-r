@@ -47,7 +47,7 @@ For each plan line $L = (\text{plan\_line\_id}, \text{build\_date}, \text{so\_id
 | `allocation_policy` | `earliest_due_date` (compare `highest_value_first`) | Deterministic free-stock sharing rule with zero double-counting | Compares readiness & INR risk under `earliest_due_date` vs `highest_value_first` via `/api/allocation-compare` |
 | `chase_ranking_score` | $\text{INR}_{\text{unlocked}} \times \text{urgency} \times \text{recoverability}$ | Prioritizes fast, high-value, near-term blockers over slow or low-impact issues | Incremental counterfactual delta on affected lines/parts (verified equal to full re-run in `test_counterfactual_incremental_equals_full_rerun`); recoverability: Clear IQC `0.95`, Approve PO `0.90`, Approve BOM `0.85`, Chase Vendor `0.70`, Raise PO `0.50`; action Confidence (`High`/`Medium`/`Low`) derived strictly from pre-`as_of` vendor history count + recoverability |
 
-*Cache & engine parameter version: `PARAMS_VERSION = "v2.5"`.*
+*Cache & engine parameter version: `PARAMS_VERSION = "v2.6"`.*
 
 ---
 
