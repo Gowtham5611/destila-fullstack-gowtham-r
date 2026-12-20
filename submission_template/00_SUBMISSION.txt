@@ -1,7 +1,7 @@
-Full name: (Fill in private copy in submission_private/)
-Email: (Fill in private copy in submission_private/)
-Phone: (I will add)
-City: (Fill in private copy in submission_private/)
+Full name: Gowtham R
+Email: gowthamr.ai23@bmsce.ac.in
+Phone: 9964483561
+City: Bengaluru
 Date: 20 Dec 2026
 GitHub repo link: https://github.com/Gowtham5611/destila-fullstack-gowtham-r
 Code: 08_code.zip
