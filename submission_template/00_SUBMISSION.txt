@@ -5,7 +5,7 @@ City: Bengaluru
 Date: 20 Dec 2026
 GitHub repo link: https://github.com/Gowtham5611/destila-fullstack-gowtham-r
 Code: 08_code.zip
-Video link: (I will add, or the video file is in this folder)
+Video link: https://drive.google.com/file/d/1JwGIJNHil__-j6_BoeRa78k4h-bpBiIw/view?usp=sharing
 One command to run your app: docker compose up --build (open http://localhost:8080; use APP_PORT=8090 if 8080 is busy; put the dataset in ./data/)
 Your November back-test result (one line): As of 1 Nov, my out-of-sample v2 (calibrated on October only) predicted 47.6% vs 54.0% actual (-6.4 pts). The naive baseline was closer on the headline (55.1%) but worse by day and product (MAE 20.5 vs 18.8 and 33.6 vs 23.4).
 Hours spent (honest): (I will enter my own honest hours)
@@ -13,4 +13,4 @@ AI tools used: ChatGPT (one chat: understood the task and first plan), Claude (w
 Anything we should know:
 - What I would do with more time: add a factory floor production-capacity limit, model the gate-entry step before booking in, and solve joint constraints across several blockers together.
 - Back-test honesty: v1 corrections (weekly Kanban replenishment and missing-snapshot GRN ledger fallback) were seen on November, so v2 (fitted strictly on October) is the out-of-sample result.
-- Video: submitted separately as 06_video.mp4 (or linked above).
+- Video: available at the Google Drive link above (and included locally as 06_video.mp4).
