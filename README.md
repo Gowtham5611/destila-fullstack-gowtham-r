@@ -139,7 +139,7 @@ flowchart LR
 1. **Overview (`?as_of=2026-12-15&plan=2026-12`)**: Read the top headline sentence, 3 KPI cards (`Can build today`, `Expected by build date`, `Likely range`), and top 3 chase actions with owners—then scroll below for `Plan Integrity` (with expandable **Deferred-lines list**), **How this month's score moved** (Monday readiness trend), `Daily Plan Spread`, `What Changed Since`, and `Allocation Policy Comparison`.
 2. **Drill-Down**: Click any Order (`SO-147`) or Product (`CH-60-BB`) to step cleanly across **Month &rsaquo; Day &rsaquo; Order &rsaquo; Product &rsaquo; Parts &rsaquo; PO &rsaquo; Supplier**, verifying the `Safe-to-Promise (>=90%)` pill and one-sentence `Why` explanation per line.
 3. **What to Chase First**: Switch to **What to Chase**, toggle `Group by vendor` / `Buyer call sheet`, click `Msg` or `Copy` for a supplier follow-up template, and click `Simulate` on rank `#1` (`Approve PO-4785`).
-4. **What-If Simulator**: Inspect the sticky before/after KPI strip, test one-click presets (`Supplier delivers 5 days late`), and confirm zero-override simulations match baseline identically.
+4. **What-If Simulator**: Inspect the sticky before/after KPI strip. Clicking **Simulate** on a chase row runs **Expedite PO** (arrives on time at the supplier's quality pass rate, matching What to Chase — e.g. `PO-4785` = `+926 u` / `+3.67 pts`). **Approve draft PO only** keeps supplier delay risk (`+100 u` / `+0.39 pts`). **Supplier delivers 5 days late** applies only to not-yet-overdue POs (disabled with an explanation on overdue POs). Zero-override simulations match baseline identically.
 5. **Value Chain Inbox**: Compare `CEO View` (customer & owner exposure deduplicated by order-product-date: `Rs 34.80 Cr` vs naive `Rs 179.72 Cr` across 518 alerts) with `My Work (Buyer)` stage counts and CSV export.
 6. **Back-Test & Data Trust**: Compare `Nov 1` and `Dec 1` runs (`v0` vs `v1` vs out-of-sample `v2`) alongside the **Data Trust Center**, **Model Card**, and **Suppliers** (`No history` vs `Assumed (Lane Avg)`).
 
@@ -159,7 +159,7 @@ flowchart LR
 | 10-second clarity & light/dark/mobile UI | `OverviewView.tsx` (16px body / 14px tables), `e2e/smoke.mjs` across 390–1920px |
 | Numbers agree (`month = days = orders = products`) | Single rollup `_aggregate_totals`, enforced by `test_reconciliation_across_all_ui_dates` |
 | One-command startup (`docker compose up`) | `docker-compose.yml` (`bootstrap.py` -> Gunicorn -> Nginx on single `APP_PORT`) |
-| Comprehensive automated tests | `backend/tests/*` (`39` local / `37` CI fixture tests), `frontend/src/test/App.test.tsx`, `e2e/smoke.mjs` |
+| Comprehensive automated tests | `backend/tests/*` (`41` local / `39` CI fixture tests), `frontend/src/test/App.test.tsx`, `e2e/smoke.mjs` |
 | Value Chain Inbox | `InboxView.tsx`, `GET /api/inbox`, `inbox_reconcile.py`, `test_inbox_value_not_double_counted_across_parts` |
 | Data problems surfaced (`Unknown` not `0`) | `TrustAndSuppliersView.tsx`, `GET /api/data-quality`, `loader.py`, `submission_template/02_DATA_NOTES.md` |
 
@@ -188,7 +188,7 @@ All numbers below are directly measured and recorded in [docs/RELEASE_CHECK.md](
 
 | Check | Measured Output |
 |---|---|
-| **Backend CI & Local Suite** | `ruff`: 0 errors · `mypy`: 0 issues in 23 files · Linux CI (`no data/`): **37 passed, 2 deselected** · Local (`with data/`): **39 passed in 93.30s** |
+| **Backend CI & Local Suite** | `ruff`: 0 errors · `mypy`: 0 issues in 23 files · Linux CI Run `#19` (`no data/`, `v1.1.3`): **39/41 collected (2 `requires_data` deselected), green** · Local (`with data/`): **41 collected** (`test_perf_and_counterfactual.py`: `5/5` passed in `v1.1.3`) |
 | **Frontend & E2E Matrix** | `eslint`: 0 errors · `tsc --noEmit`: 0 errors · `vitest`: **4/4 passed** · Playwright (`390×844`, `768×1024`, `1366×768`, `1440×900`, `1920×1080`, light/dark/system, 5-click drilldown, 4-screen number agreement, 3-date screen reconciliation) |
 | **December Live Headline (`2026-12-15`)** | `Can build today`: **19.3%** (`4,877 / 25,250` u) · `Expected`: **31.7%** (`8,001 / 25,250` u, range **28.1%–34.9%**) · Dec plan at risk: **Rs 15.45 Cr** (`+800 u` Unknown price) |
 | **Back-Test (`2026-11-01` Nov Final)** | `v0` baseline: `55.06%` vs `53.99%` actual (`+1.07 pts` bias, Line MAE `41.70`) · `v1` (*not fully OOS*): `41.47%` (`-12.52 pts`, Line MAE `33.37`) · `v2` (Oct-calibrated OOS): `47.60%` (`-6.39 pts`, Day MAE **`18.80`** vs `20.54`, Prod MAE **`23.43`** vs `33.62`) |

@@ -9,7 +9,7 @@ Video link: (I will add, or the video file is in this folder)
 One command to run your app: docker compose up --build (open http://localhost:8080; use APP_PORT=8090 if 8080 is busy; put the dataset in ./data/)
 Your November back-test result (one line): As of 1 Nov, my out-of-sample v2 (calibrated on October only) predicted 47.6% vs 54.0% actual (-6.4 pts). The naive baseline was closer on the headline (55.1%) but worse by day and product (MAE 20.5 vs 18.8 and 33.6 vs 23.4).
 Hours spent (honest): (I will enter my own honest hours)
-AI tools used: Claude (wrote and refined my prompts, reviewed my screenshots and results), ChatGPT (helped me understand the task and the first plan), Antigravity (built the code).
+AI tools used: ChatGPT (one chat: understood the task and first plan), Claude (wrote and refined my prompts, reviewed my screenshots and results), Antigravity (built the code). Share of AI help, my estimate: ChatGPT about 10%, Claude about 30%, Antigravity about 60%.
 Anything we should know:
 - What I would do with more time: add a factory floor production-capacity limit, model the gate-entry step before booking in, and solve joint constraints across several blockers together.
 - Back-test honesty: v1 corrections (weekly Kanban replenishment and missing-snapshot GRN ledger fallback) were seen on November, so v2 (fitted strictly on October) is the out-of-sample result.

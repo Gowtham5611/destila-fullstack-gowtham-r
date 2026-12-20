@@ -298,3 +298,24 @@ PLAYWRIGHT SMOKE & RESPONSIVE MATRIX PASSED
 | Demo state, Presenter parity & 10-tab speed | `verify_demo_state.mjs` vs Docker `:8080` (`docker compose up -d`) | `LANDING: landingMs=2518 hasAsOf=true hasDec2026=true` · `PRESENTER_PARITY_OK: true` (`31.7%` / `19.3%` / `28.1% – 34.9%` / `Rs 15.45 Cr`) · `DRILLDOWN_EXACT: 2026-12-16 -> SO-147 -> HB-4B-GB -> RM-IGN-0001 -> PO-4013 (Vishwas Electronics)` · all `10` tabs `214–295 ms`, `loading_left=false`, `0` console errors |
 | Live Playwright E2E + PNGs | `E2E_URL=http://127.0.0.1:8080 node frontend/e2e/smoke.mjs` | `PLAYWRIGHT SMOKE & RESPONSIVE MATRIX PASSED` · `11` docs PNGs (`56–145 KB < 400 KB`) · `5` submission PNGs (`94–138 KB < 400 KB`) |
 | Demo cheatsheet (repo only) | `docs/DEMO_CHEATSHEET.md` populated strictly from `demo_data.json` | Written; NOT included in `submission_private/` |
+
+---
+
+## `v1.1.2` & `v1.1.3` — Chase ↔ What-If Parity, Overdue Preset Guard & Rounding (`20 Dec 2026`)
+
+| Item | Command / Check | Observed Result |
+|---|---|---|
+| `v1.1.2` (`d022d32`) Top-10 parity & Playwright | `pytest backend/tests/test_perf_and_counterfactual.py -v`, `smoke.mjs`, CI Run `#18` (`50602186366`) | `4/4` passed · `CHASE_SIM_MATCH_OK +926 u · -Rs 1.20 Cr risk` · `EXPEDITE +926.0 u` / `APPROVE_ONLY +100.0 u` / `MARK_ARRIVED +954.0 u` · CI `#18` **success** (`backend`, `docker-validate`, `frontend`) |
+| `v1.1.3` (`e615a4c`) Overdue `+5d` guard & `+3.67 pts` | `pytest backend/tests/test_perf_and_counterfactual.py -v`, live Docker API `:8080`, `smoke.mjs`, CI Run `#19` (`50603093800`) | `5/5` passed (`test_delay_preset_never_increases_readiness_for_not_due_pos` + `3.67 == 3.67`) · `ACTION PO-4785 926.0 / 3.67 == SIM_EXP 926.0 / 3.67` · `04_what_if.png` preset disabled + overdue note · CI `#19` **success** (`backend`, `docker-validate`, `frontend`) |
+| Exact `pytest` collection counts | `pytest --collect-only` (`local` vs `CI=true` no `data/`) | Local: **`41`** collected · CI (`-m "not requires_data"`): **`39/41`** collected (`2` `requires_data` deselected) |
+
+---
+
+## `v1.1.4` — Final Documents-Only Release (`20 Dec 2026`)
+
+| Item | Check | Observed Result |
+|---|---|---|
+| `04_AI_USAGE.md` & `00_SUBMISSION.txt` | Byte-equal `04_AI_USAGE.md` (`submission_template/` == `submission_private/`); exact 5 headings; exact AI share text (`10% / 30% / 60%`); personal placeholders kept | Done (no wrong-deadline claim anywhere) |
+| `05_ai_transcripts/` check | Listed without modifying transcripts | Contains `PUT_YOUR_AI_CHAT_EXPORTS_HERE.txt` & `antigravity_prompts_given.md` (`chatgpt_chat.*`, `claude_chat.*`, `antigravity_chat.*` not present yet) |
+| `README.md` consistency | Updated test counts (`41` local / `39` CI), What-If modes (`Expedite PO` vs `Approve draft PO only`), disabled overdue `+5d` preset | Done (`0` `"Bonus"` UI wording, `0` machine-specific notes) |
+| Demo readiness (`verify_demo_state.mjs` vs Docker `:8080`) | `docker compose up -d` + `verify_demo_state.mjs` | `DEMO_STATE_OK` · `landingMs=1578` (`as_of=2026-12-15`, `plan=2026-12`) · `PRESENTER_PARITY_OK: true` (`31.7%` / `19.3%` / `28.1% – 34.9%` / `Rs 15.45 Cr`) · all `10` tabs `203–559 ms`, `loading_left=false`, `0` console errors |

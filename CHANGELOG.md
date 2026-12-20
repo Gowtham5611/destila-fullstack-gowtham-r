@@ -1,5 +1,25 @@
 # Changelog — Destila Factory Readiness Intelligence
 
+## `v1.1.4` — Final Documents-Only Release (`20 Dec 2026`)
+
+- **`04_AI_USAGE.md` & `00_SUBMISSION.txt`**: Updated both template and private copies with the final AI-tool breakdown (ChatGPT ~10% one chat with shared link, Claude ~30%, Antigravity ~60%), exact prompt cross-references to `05_ai_transcripts/claude_chat.md`, and unchanged headings / personal placeholders.
+- **Documentation Consistency**: Synced `README.md` (`41` local / `39` CI fixture tests, What-If `Expedite PO` vs `Approve draft PO only` and disabled overdue `+5d` preset) and recorded `v1.1.2`, `v1.1.3`, and `v1.1.4` verification in `docs/RELEASE_CHECK.md`. No code or app changes.
+
+---
+
+## `v1.1.3` — Overdue Date-Shift Guard & Unrounded Point Delta (`20 Dec 2026`)
+
+- **What-If Delay Preset (`SimulatorView.tsx`)**: Disabled `"Supplier delivers 5 days late"` when `promised_date < as_of` with plain-English note: *"This PO is already overdue, so moving its date does not mean a later delivery."* Added `test_delay_preset_never_increases_readiness_for_not_due_pos` (`5/5` passed in `test_perf_and_counterfactual.py`).
+- **Rounding Consistency (`routes.py`)**: Computed `/api/simulate` `delta_pct_points` from unrounded `expected_units / planned_units * 100` so `PO-4785` displays `+3.67 pts` identically on both What to Chase and What-If. Verified green on GitHub Actions Run `#19` (`e615a4c`).
+
+---
+
+## `v1.1.2` — Chase List ↔ What-If Parity (`20 Dec 2026`)
+
+- **Simulator Alignment (`SimulatorView.tsx`, `ChaseListView.tsx`)**: Exposed `expedite_po_ids` (`Expedite PO`) so clicking **Simulate** on `Approve PO` or `Chase Vendor` matches What to Chase (`PO-4785` → `+926 u`), labelled **Approve draft PO only** (`+100 u`) and **Mark PO arrived** (`+954 u`), and added `test_top_10_actions_match_simulate_api` + Playwright `CHASE_SIM_MATCH_OK`. Verified green on GitHub Actions Run `#18` (`d022d32`).
+
+---
+
 ## `v1.1.1` — Final Presentation-Readiness Pass (`20 Dec 2026`)
 
 - **Dynamic Row-Counts Check (`routes.py`, `TrustAndSuppliersView.tsx`, `02_DATA_NOTES.md`)**: Bumped `PARAMS_VERSION = "v2.7"` and added a dynamic `row_counts` query (`SELECT COUNT(*)` from `receipts` and `quality_checks`) surfaced under the Data Trust Center freshness strip: *"Row counts: the pack's text says 2,205 deliveries and 2,181 quality checks; the CSV files contain 2,196 and 2,172 (9 fewer each). The app uses the files."* Verified in `test_inbox_backtest_and_data_quality`.
