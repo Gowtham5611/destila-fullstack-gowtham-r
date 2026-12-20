@@ -55,8 +55,8 @@
   ```json
   { "as_of": "2026-12-15", "month": "2026-12", "expedite_po_ids": ["PO-4785"] }
   ```
-  - **Before**: **`31.69%`** (`8,001.0` units) → **After**: **`35.35%`** (`8,927.0` units) → **Delta**: **`+926.0` units**, **`+3.66 pts`** (`35.35 - 31.69`; `/api/actions` rounds `926/25,250` to `+3.67 pts`), **`-Rs 1.20 Cr`** (`-11,993,353.84`) value at risk.
-  - Clicking **Simulate** on any row in What to Chase now pre-selects **Expedite PO** so both screens show the identical `+926` unit unlock.
+  - **Before**: **`31.69%`** (`8,001.0` units) → **After**: **`35.35%`** (`8,927.0` units) → **Delta**: **`+926.0` units**, **`+3.67 pts`** (computed from unrounded values on both `/api/actions` and `/api/simulate`), **`-Rs 1.20 Cr`** (`-11,993,353.84`) value at risk.
+  - Clicking **Simulate** on any row in What to Chase now pre-selects **Expedite PO** so both screens show the identical `+926` unit and `+3.67 pt` unlock.
 - **Approval only — supplier delay risk still applies (`POST /api/simulate` with `approve_po_ids`)**:
   ```json
   { "as_of": "2026-12-15", "month": "2026-12", "approve_po_ids": ["PO-4785"] }

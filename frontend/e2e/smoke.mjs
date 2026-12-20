@@ -363,8 +363,12 @@ async function run() {
   await page.getByRole("button", { name: "What-If" }).first().click();
   await page.waitForSelector("text=What-If Readiness Simulator", { timeout: 15000 });
   const presetBtn = page.getByRole("button", { name: /Supplier delivers 5 days late/i });
-  await presetBtn.click();
-  await page.waitForTimeout(800);
+  const isDisabled = await presetBtn.isDisabled();
+  if (!isDisabled) {
+    throw new Error("Expected 'Supplier delivers 5 days late' preset to be disabled for overdue PO-4785");
+  }
+  await page.waitForSelector('[data-testid="overdue-date-note"]', { timeout: 5000 });
+  await page.waitForTimeout(300);
   await assertNoOverflow(page, "WhatIf 1440 light");
   await saveShot(path.join(SCREENS_DIR, "04_what_if.png"));
 

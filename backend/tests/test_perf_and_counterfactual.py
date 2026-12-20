@@ -167,3 +167,45 @@ def test_top_10_actions_match_simulate_api(perf_client):
         assert s_exp.status_code == 200 and s_app.status_code == 200
         assert abs(s_exp.json()["delta_units"] - 926.0) <= 1.0
         assert abs(s_app.json()["delta_units"] - 100.0) <= 1.0
+        # Rounding consistency: What to Chase and What-If compute points from unrounded values.
+        po4785_action = next(a for a in actions if a["po_id"] == "PO-4785")
+        assert s_exp.json()["delta_pct_points"] == po4785_action["readiness_points_unlocked"] == 3.67
+
+
+def test_delay_preset_never_increases_readiness_for_not_due_pos():
+    """For POs not yet overdue (promised_date >= as_of), a +5d date shift never raises readiness."""
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    Base.metadata.create_all(bind=engine)
+    db = sessionmaker(bind=engine)()
+    try:
+        ingest_all(db, get_active_data_dir(), force=True)
+        repo = AsOfRepository(db)
+        windows = (
+            [(date(2026, 11, 1), "2026-11"), (date(2026, 12, 1), "2026-12"), (date(2026, 12, 15), "2027-01")]
+            if HAS_REAL_DATA
+            else [(date(2026, 12, 15), "2026-12")]
+        )
+        checked = 0
+        for as_of_d, month_s in windows:
+            data = bundle_to_engine_data(repo.get_snapshot_bundle(as_of_d, month_s), month_s)
+            base = evaluate_readiness(data, run_monte_carlo=False)
+            pol_prom: dict[str, date] = {}
+            for pol in data.purchase_order_lines:
+                if pol.po_id not in pol_prom or pol.promised_date < pol_prom[pol.po_id]:
+                    pol_prom[pol.po_id] = pol.promised_date
+            for po_id, prom in pol_prom.items():
+                if prom >= as_of_d:
+                    checked += 1
+                    delayed = evaluate_readiness(
+                        data,
+                        overrides=SimulationOverrides(po_date_shifts={po_id: 5}),
+                        run_monte_carlo=False,
+                        supplier_model=base.supplier_model,
+                    )
+                    assert delayed.totals.expected_units <= base.totals.expected_units + 1e-6, (
+                        f"({as_of_d}, {month_s}) {po_id} prom={prom}: +5d increased "
+                        f"expected_units {base.totals.expected_units} -> {delayed.totals.expected_units}"
+                    )
+        assert checked > 0, "Expected at least one not-yet-overdue PO to test"
+    finally:
+        db.close()

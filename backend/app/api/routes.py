@@ -1227,13 +1227,20 @@ def _build_simulate(db: Session, req: SimulateRequest) -> dict[str, Any]:
         else None
     )
 
+    planned = base_res.totals.planned_units
+    delta_pct_pts = (
+        round(((sim_res.totals.expected_units - base_res.totals.expected_units) / planned) * 100, 2)
+        if planned > 0
+        else 0.0
+    )
+
     return SimulateResponse(
         as_of=req.as_of,
         month=req.month,
         baseline=base_m,
         simulated=sim_m,
-        delta_units=round(sim_m.expected_units - base_m.expected_units, 2),
-        delta_pct_points=round(sim_m.expected_pct - base_m.expected_pct, 2),
+        delta_units=round(sim_res.totals.expected_units - base_res.totals.expected_units, 2),
+        delta_pct_points=delta_pct_pts,
         delta_value_at_risk_inr=delta_risk,
         baseline_actions=[_to_action_out(a) for a in base_actions[:15]],
         simulated_actions=[_to_action_out(a) for a in sim_actions[:15]],

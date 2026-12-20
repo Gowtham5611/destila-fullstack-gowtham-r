@@ -61,7 +61,10 @@ export function SimulatorView({ asOf, month, dashboard, presetAction, onClearPre
 
   // Searchable PO catalog derived from open actions
   const poCatalog = useMemo(() => {
-    const map = new Map<string, { po_id: string; rm_code: string; vendor_id: string; vendor_name: string; action_type: string }>();
+    const map = new Map<
+      string,
+      { po_id: string; rm_code: string; vendor_id: string; vendor_name: string; action_type: string; promised_date: string | null }
+    >();
     for (const a of allActions) {
       if (a.po_id && !map.has(a.po_id)) {
         map.set(a.po_id, {
@@ -70,6 +73,7 @@ export function SimulatorView({ asOf, month, dashboard, presetAction, onClearPre
           vendor_id: a.vendor_id || "",
           vendor_name: a.vendor_name || "",
           action_type: a.action_type,
+          promised_date: a.promised_date ?? null,
         });
       }
     }
@@ -144,11 +148,17 @@ export function SimulatorView({ asOf, month, dashboard, presetAction, onClearPre
     onClearPreset();
   };
 
+  const activePoEntry = useMemo(() => {
+    const targetId = poIds[0] || poCatalog[0]?.po_id;
+    return targetId ? poCatalog.find((p) => p.po_id === targetId) : undefined;
+  }, [poIds, poCatalog]);
+
+  const selectedPoIsOverdue = Boolean(activePoEntry?.promised_date && activePoEntry.promised_date < asOf);
+
   // Preset scenario helpers
   const applyLate5Days = () => {
-    const target = poIds[0] || poCatalog[0]?.po_id;
-    if (!target) return;
-    setPoIds([target]);
+    if (!activePoEntry || selectedPoIsOverdue) return;
+    setPoIds([activePoEntry.po_id]);
     setDateShift(5);
     setExpeditePo(false);
     setMarkArrived(false);
@@ -256,8 +266,9 @@ export function SimulatorView({ asOf, month, dashboard, presetAction, onClearPre
           </span>
           <button
             type="button"
+            disabled={selectedPoIsOverdue}
             onClick={applyLate5Days}
-            className="focus-ring surface-subtle min-h-[40px] rounded-xl border px-3 py-1.5 text-xs font-semibold"
+            className="focus-ring surface-subtle min-h-[40px] rounded-xl border px-3 py-1.5 text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
             style={{ borderColor: "var(--border-hair)" }}
           >
             Supplier delivers 5 days late
@@ -279,6 +290,11 @@ export function SimulatorView({ asOf, month, dashboard, presetAction, onClearPre
             Quality rejects 10%
           </button>
         </div>
+        {selectedPoIsOverdue && (
+          <p data-testid="overdue-date-note" className="text-xs" style={{ color: "var(--text-muted)" }}>
+            This PO is already overdue, so moving its date does not mean a later delivery.
+          </p>
+        )}
 
         <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
           {/* 1. Searchable PO Picker */}
