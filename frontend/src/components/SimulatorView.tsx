@@ -19,8 +19,11 @@ export function SimulatorView({ asOf, month, dashboard, presetAction, onClearPre
   );
   const [poSearch, setPoSearch] = useState("");
   const [dateShift, setDateShift] = useState(0);
-  const [markArrived, setMarkArrived] = useState(() => Boolean(presetAction?.po_id && presetAction.action_type === "Chase Vendor"));
-  const [approvePo, setApprovePo] = useState(() => Boolean(presetAction?.po_id && presetAction.action_type === "Approve PO"));
+  const [markArrived, setMarkArrived] = useState(false);
+  const [expeditePo, setExpeditePo] = useState(() =>
+    Boolean(presetAction?.po_id && (presetAction.action_type === "Approve PO" || presetAction.action_type === "Chase Vendor"))
+  );
+  const [approvePo, setApprovePo] = useState(false);
   const [clearIqc, setClearIqc] = useState(() => Boolean(presetAction?.po_id && presetAction.action_type === "Clear IQC"));
   const [rejectPct, setRejectPct] = useState(0);
 
@@ -100,6 +103,7 @@ export function SimulatorView({ asOf, month, dashboard, presetAction, onClearPre
     const t = window.setTimeout(() => {
       const payload: Record<string, any> = { as_of: asOf, month };
       if (poIds.length > 0) {
+        if (expeditePo) payload.expedite_po_ids = poIds;
         if (approvePo) payload.approve_po_ids = poIds;
         if (clearIqc) payload.clear_iqc_po_ids = poIds;
         if (markArrived) payload.mark_po_arrived = poIds;
@@ -116,7 +120,7 @@ export function SimulatorView({ asOf, month, dashboard, presetAction, onClearPre
       setDebouncedPayload(payload);
     }, 250);
     return () => window.clearTimeout(t);
-  }, [asOf, month, poIds, approvePo, clearIqc, markArrived, dateShift, rejectPct, bomFg, vendorId, vendorMult, stockRm, stockQty]);
+  }, [asOf, month, poIds, expeditePo, approvePo, clearIqc, markArrived, dateShift, rejectPct, bomFg, vendorId, vendorMult, stockRm, stockQty]);
 
   const simQuery = useQuery({
     queryKey: ["simulate", debouncedPayload],
@@ -128,6 +132,7 @@ export function SimulatorView({ asOf, month, dashboard, presetAction, onClearPre
     setPoSearch("");
     setDateShift(0);
     setMarkArrived(false);
+    setExpeditePo(false);
     setApprovePo(false);
     setClearIqc(false);
     setRejectPct(0);
@@ -145,6 +150,7 @@ export function SimulatorView({ asOf, month, dashboard, presetAction, onClearPre
     if (!target) return;
     setPoIds([target]);
     setDateShift(5);
+    setExpeditePo(false);
     setMarkArrived(false);
   };
 
@@ -166,6 +172,7 @@ export function SimulatorView({ asOf, month, dashboard, presetAction, onClearPre
     if (!target) return;
     setPoIds([target]);
     setRejectPct(10);
+    setExpeditePo(false);
     setMarkArrived(false);
   };
 
@@ -211,7 +218,7 @@ export function SimulatorView({ asOf, month, dashboard, presetAction, onClearPre
                 {simQuery.data.delta_pct_points >= 0 ? "+" : ""}
                 {simQuery.data.delta_pct_points.toFixed(2)} pts
               </div>
-              <div className="text-xs tabular-nums" style={{ color: "var(--text-hero-muted)" }}>
+              <div data-testid="sim-delta-units" className="text-xs tabular-nums" style={{ color: "var(--text-hero-muted)" }}>
                 {simQuery.data.delta_units >= 0 ? "+" : ""}
                 {fmtUnits(simQuery.data.delta_units)} u ·{" "}
                 {simQuery.data.delta_value_at_risk_inr !== null
@@ -229,7 +236,7 @@ export function SimulatorView({ asOf, month, dashboard, presetAction, onClearPre
           <div>
             <h1 className="text-xl font-semibold">What-If Readiness Simulator</h1>
             <p className="text-sm" style={{ color: "var(--text-muted)" }}>
-              Auto-runs as you adjust controls (with 500-draw uncertainty range). Chase List ranks single blockers under immediate clearing; What-If applies your exact date shifts, rejects, and combined changes. No-change run equals baseline identically.
+              Auto-runs as you adjust controls (with 500-draw uncertainty range). Clicking Simulate from What to Chase runs &ldquo;Expedite PO&rdquo; (on-time arrival at supplier quality pass rate) so before/after matches the chase list. No-change run equals baseline identically.
             </p>
           </div>
           <button
@@ -317,17 +324,27 @@ export function SimulatorView({ asOf, month, dashboard, presetAction, onClearPre
             </div>
 
             <div className="space-y-2 text-sm">
-              <label className="flex items-center gap-2 min-h-[32px]">
-                <input type="checkbox" checked={approvePo} onChange={(e) => setApprovePo(e.target.checked)} />
-                Approve draft PO
+              <label className="flex items-start gap-2 min-h-[32px]">
+                <input className="mt-1" type="checkbox" checked={expeditePo} onChange={(e) => setExpeditePo(e.target.checked)} />
+                <span>
+                  Expedite PO <span className="text-xs" style={{ color: "var(--text-muted)" }}>(best case: arrives on time at supplier quality pass rate — matches What to Chase)</span>
+                </span>
               </label>
-              <label className="flex items-center gap-2 min-h-[32px]">
-                <input type="checkbox" checked={clearIqc} onChange={(e) => setClearIqc(e.target.checked)} />
-                Clear waiting quality check
+              <label className="flex items-start gap-2 min-h-[32px]">
+                <input className="mt-1" type="checkbox" checked={approvePo} onChange={(e) => setApprovePo(e.target.checked)} />
+                <span>
+                  Approve draft PO only <span className="text-xs" style={{ color: "var(--text-muted)" }}>(supplier delay risk still applies)</span>
+                </span>
               </label>
-              <label className="flex items-center gap-2 min-h-[32px]">
-                <input type="checkbox" checked={markArrived} onChange={(e) => setMarkArrived(e.target.checked)} />
-                Mark PO arrived &amp; quality passed today
+              <label className="flex items-start gap-2 min-h-[32px]">
+                <input className="mt-1" type="checkbox" checked={clearIqc} onChange={(e) => setClearIqc(e.target.checked)} />
+                <span>Clear waiting quality check</span>
+              </label>
+              <label className="flex items-start gap-2 min-h-[32px]">
+                <input className="mt-1" type="checkbox" checked={markArrived} onChange={(e) => setMarkArrived(e.target.checked)} />
+                <span>
+                  Mark PO arrived &amp; quality passed today <span className="text-xs" style={{ color: "var(--text-muted)" }}>(releases full remaining PO qty into shared stock)</span>
+                </span>
               </label>
             </div>
 

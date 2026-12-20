@@ -157,14 +157,14 @@ export function ChaseListView({ asOf, month, expectedPct, onSendToSim, onInspect
               )}
             </div>
             <p className="text-sm" style={{ color: "var(--text-muted)" }}>
-              Each action is tested by fixing that single blocker immediately (full outstanding qty clears quality check today), ranked by unlocked INR &times; urgency &times; likelihood of recovery.
+              Best case if fixed on time: each action assumes its linked PO share arrives on time at the supplier&apos;s usual quality pass rate (same as &ldquo;Expedite PO&rdquo; in What-If). Ranked by unlocked INR &times; urgency &times; likelihood of recovery.
             </p>
             <details className="mt-1.5 text-xs" style={{ color: "var(--text-muted)" }}>
               <summary className="cursor-pointer font-semibold" style={{ color: "var(--accent-text)" }}>
                 How is this calculated?
               </summary>
               <p className="mt-1 max-w-3xl">
-                Confidence (High / Medium / Low) is derived solely from the vendor&apos;s historical deliveries strictly before {asOf} and the action&apos;s recoverability weight (High: recoverability &ge; 0.85 with &ge; 5 historical deliveries, or internal BOM sign-off; Medium: recoverability &ge; 0.70 with &ge; 3 deliveries; Low: &lt; 3 historical deliveries or no PO raised yet). What-If differs when simulating custom date shifts, partial rejects, or joint PO changes.
+                Clicking Simulate opens the exact same &ldquo;Expedite PO&rdquo; scenario in What-If so the units unlocked match. To see approval alone while supplier delay risk still applies, uncheck &ldquo;Expedite PO&rdquo; and check &ldquo;Approve draft PO only&rdquo; in What-If. (&ldquo;Mark PO arrived&rdquo; releases the entire remaining PO quantity into shared stock, which can exceed the chase list number.) Confidence (High / Medium / Low) is derived solely from the vendor&apos;s historical deliveries strictly before {asOf} and the action&apos;s recoverability weight (High: recoverability &ge; 0.85 with &ge; 5 historical deliveries, or internal BOM sign-off; Medium: recoverability &ge; 0.70 with &ge; 3 deliveries; Low: &lt; 3 historical deliveries or no PO raised yet).
               </p>
             </details>
           </div>

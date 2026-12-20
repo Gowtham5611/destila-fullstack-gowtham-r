@@ -49,16 +49,22 @@
 
 ---
 
-## 4. What-If Example (Approve Draft PO `PO-4785`)
+## 4. What-If Example (`PO-4785` — Both Modes Verified Live)
 
-- **API call**: `POST /api/simulate`
+- **Best case — matches What to Chase (`POST /api/simulate` with `expedite_po_ids`)**:
+  ```json
+  { "as_of": "2026-12-15", "month": "2026-12", "expedite_po_ids": ["PO-4785"] }
+  ```
+  - **Before**: **`31.69%`** (`8,001.0` units) → **After**: **`35.35%`** (`8,927.0` units) → **Delta**: **`+926.0` units**, **`+3.66 pts`** (`35.35 - 31.69`; `/api/actions` rounds `926/25,250` to `+3.67 pts`), **`-Rs 1.20 Cr`** (`-11,993,353.84`) value at risk.
+  - Clicking **Simulate** on any row in What to Chase now pre-selects **Expedite PO** so both screens show the identical `+926` unit unlock.
+- **Approval only — supplier delay risk still applies (`POST /api/simulate` with `approve_po_ids`)**:
   ```json
   { "as_of": "2026-12-15", "month": "2026-12", "approve_po_ids": ["PO-4785"] }
   ```
-- **Before (baseline)**: **`31.69%`** expected (`8,001.0` units), likely range `28.07% – 34.94%`, value at risk `Rs 15.45 Cr` (`154,520,226.04`)
-- **After (approved)**: **`32.08%`** expected (`8,101.0` units), likely range `28.46% – 35.38%`, value at risk `Rs 15.32 Cr` (`153,226,470.44`)
-- **Delta**: **`+100.0` units**, **`+0.39 pts`**, **`-Rs 12.94 L`** value at risk (`-1,293,755.60`), resolves `1` action (`APPROVE_PO:PO-4785`).
-- *(Good talking point if asked why What-If gives `+100` vs Chase List `+926`: Chase List treats approving the PO as unblocking the order's bottleneck share under the counterfactual delta; What-If runs the full supplier-delay model where `PO-4785` is also overdue and still subject to transit/QC risk.)*
+  - **Before**: **`31.69%`** (`8,001.0` units) → **After**: **`32.08%`** (`8,101.0` units) → **Delta**: **`+100.0` units**, **`+0.39 pts`**, **`-Rs 12.94 L`** (`-1,293,755.60`) value at risk.
+- **Mark arrived & quality passed today (`POST /api/simulate` with `mark_po_arrived`)**:
+  - **Before**: **`31.69%`** (`8,001.0` units) → **After**: **`35.47%`** (`8,955.0` units) → **Delta**: **`+954.0` units**, **`+3.78 pts`**, **`-Rs 1.24 Cr`** (`-12,356,234.46`) value at risk.
+  - *Assumption from code (`readiness.py` & `chase.py`): `expedite_po_ids` treats the allocated unreceived share as arriving on time at the vendor's shrunk quality pass rate; `approve_po_ids` flips `is_approved = True` only and still applies `p_po_line_usable_by(...)` delay probability; `mark_po_arrived` releases the full remaining PO qty (`pol.qty - passed_qty`) into shared stock today.*
 
 ---
 

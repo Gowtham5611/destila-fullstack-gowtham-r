@@ -301,6 +301,20 @@ async function run() {
   }
   await page.waitForSelector("table >> text=Also affects", { timeout: 10000 });
 
+  // Verify Chase List "Simulate" button runs the exact matching expedite scenario (+926 units for PO-4785)
+  const firstChaseUnits = (await page.locator("table tbody tr").first().textContent()) || "";
+  await page.locator("table tbody tr").first().getByRole("button", { name: "Simulate" }).click();
+  await page.waitForSelector('[data-testid="sim-delta-units"]', { timeout: 15000 });
+  await page.waitForFunction(
+    () => (document.querySelector('[data-testid="sim-delta-units"]')?.textContent || "").includes("+926"),
+    { timeout: 10000 }
+  );
+  const simDeltaText = (await page.locator('[data-testid="sim-delta-units"]').textContent())?.trim() || "";
+  if (!firstChaseUnits.includes("+926") || !simDeltaText.includes("+926")) {
+    throw new Error(`Chase->Simulate mismatch: chaseRow="${firstChaseUnits.slice(0, 120)}" simDelta="${simDeltaText}"`);
+  }
+  console.log(`CHASE_SIM_MATCH_OK ${simDeltaText}`);
+
   // 3. Drill-Down Full 5-Click Path (P0-E2): Month -> Day -> Order -> Product -> Part -> PO -> Supplier
   await page.getByRole("button", { name: "Drill-Down" }).first().click();
   await page.waitForSelector("text=Pick a Build Day", { timeout: 15000 });

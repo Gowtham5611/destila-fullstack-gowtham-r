@@ -128,3 +128,42 @@ def test_counterfactual_incremental_equals_full_rerun():
             assert abs(full_du - act.units_unlocked) <= 0.05, f"{act.action_id}: inc={act.units_unlocked} vs full={full_du}"
     finally:
         db.close()
+
+
+def test_top_10_actions_match_simulate_api(perf_client):
+    """Top 10 chase actions match POST /api/simulate within 1 unit under the matching override."""
+    r = perf_client.get("/api/actions?as_of=2026-12-15&month=2026-12&limit=10")
+    assert r.status_code == 200
+    actions = r.json()["actions"]
+    assert len(actions) > 0
+    for act in actions[:10]:
+        payload: dict[str, object] = {"as_of": "2026-12-15", "month": "2026-12"}
+        atype = act["action_type"]
+        if atype in ("Approve PO", "Chase Vendor"):
+            payload["expedite_po_ids"] = [act["target_key"]]
+        elif atype == "Clear IQC":
+            payload["clear_iqc_po_ids"] = [act["target_key"]]
+        elif atype == "Approve BOM":
+            payload["approve_bom_fgs"] = [act["target_key"]]
+        else:
+            continue
+        sim = perf_client.post("/api/simulate", json=payload)
+        assert sim.status_code == 200
+        du = sim.json()["delta_units"]
+        assert abs(du - act["units_unlocked"]) <= 1.0, (
+            f"{act['action_id']}: action={act['units_unlocked']} vs simulate={du} (payload={payload})"
+        )
+
+    if HAS_REAL_DATA:
+        # On PO-4785, expedited (matching What to Chase) unlocks +926; approval-only keeps delay risk (+100).
+        s_exp = perf_client.post(
+            "/api/simulate",
+            json={"as_of": "2026-12-15", "month": "2026-12", "expedite_po_ids": ["PO-4785"]},
+        )
+        s_app = perf_client.post(
+            "/api/simulate",
+            json={"as_of": "2026-12-15", "month": "2026-12", "approve_po_ids": ["PO-4785"]},
+        )
+        assert s_exp.status_code == 200 and s_app.status_code == 200
+        assert abs(s_exp.json()["delta_units"] - 926.0) <= 1.0
+        assert abs(s_app.json()["delta_units"] - 100.0) <= 1.0
