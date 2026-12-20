@@ -282,3 +282,19 @@ PLAYWRIGHT SMOKE & RESPONSIVE MATRIX PASSED
 | Playwright E2E + new extras checks | `E2E_URL=http://127.0.0.1:15178 node frontend/e2e/smoke.mjs` | `HEADER_SINGLE_ROW_OK` (`1280px`/`1366px`, `hasBonus=false`), `NUMBERS_AGREE_OK 31.7%`, `TREND_FINAL_OK Latest (2026-12-15): 31.7%`, `DEFERRED_LINES_OK rows=41`, `SHARED_BLOCKERS_OK`, `DRILLDOWN_PATH_OK clicks=5`, `11` PNGs (`56–145 KB < 400 KB`) |
 | 100-VU Load Test (`<= +20%` vs `v1.0.2` `101.4 ms`) | `python scripts/load_test.py --host http://127.0.0.1:18000 --users 100 --procs 4 --duration 20` | `6,054` reqs, `285.0 req/s`, `0.0%` errors, p50 **`12.1 ms`**, p95 **`42.0 ms`** (`2.4x` faster than `101.4 ms` baseline) |
 | Fresh-clone Docker Compose (`< 3 min`) | `git archive extras` + `data/` -> `docker compose up -d --build` (`:8080`) | `DOCKER_EXTRAS_OK=True elapsed_s=49` (`49 s < 180 s`, `HTTP 200` on `/` & `/api/health`) |
+
+---
+
+## `v1.1.1` — Final Presentation-Readiness Verification (`20 Dec 2026`)
+
+| Item | Command / Check | Observed Result |
+|---|---|---|
+| Wrong-deadline claim removal check | `git grep -inE "unverified|wrong deadline|deadline.*mistake"` + `Select-String` on `submission_private/` | `0` hits anywhere |
+| Dynamic row-counts check (`PARAMS_VERSION=v2.7`) | `GET /api/data-quality?as_of=2026-12-15` + Data Trust UI `[data-testid="row-counts-note"]` | `"Row counts: the pack's text says 2,205 deliveries and 2,181 quality checks; the CSV files contain 2,196 and 2,172 (9 fewer each). The app uses the files."` |
+| Backend linter (`CI` config) | `ruff check --config backend/pyproject.toml backend/app backend/tests` | `All checks passed!` (`0` errors) |
+| Backend CI fixture suite (`no data/`) | `CI=true DATA_DIR=C:\nonexistent_ci_dir PYTHONPATH=backend python -m pytest backend/tests -m "not requires_data" -q` | `37 passed, 2 deselected, 2 warnings in 91.05s` |
+| Backend full suite (`with data/`) | `PYTHONPATH=backend python -m pytest -v backend/tests` | `39 passed, 2 warnings in 94.36s` |
+| Frontend lint, typecheck, unit & build | `cd frontend && npm run lint && npm run typecheck && npm test -- --run && npm run build` | `eslint`: `0` errors · `tsc`: `0` errors · `vitest`: `4 passed` · `vite build`: clean (`14.79s`) |
+| Demo state, Presenter parity & 10-tab speed | `verify_demo_state.mjs` vs Docker `:8080` (`docker compose up -d`) | `LANDING: landingMs=2518 hasAsOf=true hasDec2026=true` · `PRESENTER_PARITY_OK: true` (`31.7%` / `19.3%` / `28.1% – 34.9%` / `Rs 15.45 Cr`) · `DRILLDOWN_EXACT: 2026-12-16 -> SO-147 -> HB-4B-GB -> RM-IGN-0001 -> PO-4013 (Vishwas Electronics)` · all `10` tabs `214–295 ms`, `loading_left=false`, `0` console errors |
+| Live Playwright E2E + PNGs | `E2E_URL=http://127.0.0.1:8080 node frontend/e2e/smoke.mjs` | `PLAYWRIGHT SMOKE & RESPONSIVE MATRIX PASSED` · `11` docs PNGs (`56–145 KB < 400 KB`) · `5` submission PNGs (`94–138 KB < 400 KB`) |
+| Demo cheatsheet (repo only) | `docs/DEMO_CHEATSHEET.md` populated strictly from `demo_data.json` | Written; NOT included in `submission_private/` |

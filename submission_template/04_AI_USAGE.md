@@ -1,7 +1,7 @@
 # AI usage
 
 ## Tools I used
-Claude: wrote and refined my prompts and gave strict reviews of my screenshots and results. ChatGPT: helped me understand the task and gave a first roadmap. Antigravity: built the code from my prompts.
+Claude: wrote and refined my prompts and gave strict reviews of my screenshots and results. ChatGPT (https://chatgpt.com/share/6b26c160-ffc8-83ee-bd6c-29012ad50ade): helped me understand the task and gave a first roadmap. Antigravity: built the code from my prompts.
 
 ## My 3-5 most important prompts (copied exactly) and what came back
 1. Initial data audit, score engine, and full-stack build prompt:

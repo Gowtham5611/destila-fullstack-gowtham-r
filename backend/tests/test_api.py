@@ -125,7 +125,17 @@ def test_inbox_backtest_and_data_quality(client):
 
     dq = client.get("/api/data-quality?as_of=2026-12-15&month=2026-12")
     assert dq.status_code == 200
-    assert len(dq.json()["issues"]) >= (10 if HAS_REAL_DATA else 5)
+    dj = dq.json()
+    assert len(dj["issues"]) >= (10 if HAS_REAL_DATA else 5)
+    assert "row_counts" in dj
+    assert dj["row_counts"]["pack_receipts"] == 2205
+    assert dj["row_counts"]["pack_quality_checks"] == 2181
+    if HAS_REAL_DATA:
+        assert dj["row_counts"]["receipts"] == 2196
+        assert dj["row_counts"]["quality_checks"] == 2172
+        assert "9 fewer each" in dj["row_counts"]["note"]
+    else:
+        assert "The app uses the files." in dj["row_counts"]["note"]
 
     bt = client.get("/api/backtest?as_of=2026-12-15")
     assert bt.status_code == 200

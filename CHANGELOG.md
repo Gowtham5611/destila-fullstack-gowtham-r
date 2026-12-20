@@ -1,5 +1,13 @@
 # Changelog — Destila Factory Readiness Intelligence
 
+## `v1.1.1` — Final Presentation-Readiness Pass (`20 Dec 2026`)
+
+- **Dynamic Row-Counts Check (`routes.py`, `TrustAndSuppliersView.tsx`, `02_DATA_NOTES.md`)**: Bumped `PARAMS_VERSION = "v2.7"` and added a dynamic `row_counts` query (`SELECT COUNT(*)` from `receipts` and `quality_checks`) surfaced under the Data Trust Center freshness strip: *"Row counts: the pack's text says 2,205 deliveries and 2,181 quality checks; the CSV files contain 2,196 and 2,172 (9 fewer each). The app uses the files."* Verified in `test_inbox_backtest_and_data_quality`.
+- **Submission & Documentation Hygiene**: Added the ChatGPT shared link to `submission_template/04_AI_USAGE.md`, confirmed `0` wrong-deadline claims across tracked/submission files, and added repo-only `docs/DEMO_CHEATSHEET.md` strictly populated from live Docker API responses with a 5-minute demo timing plan.
+- **Verification**: `ruff`: `All checks passed!`; CI-style `pytest` (`CI=true`, no `data/`): `37 passed, 2 deselected`; full local `pytest` (with `data/`): `39 passed`; frontend `eslint`/`tsc`/`vitest`/`vite build`: clean (`4` passed); Playwright `smoke.mjs` & `verify_demo_state.mjs`: `PRESENTER_PARITY_OK: true`, all 10 tabs `214–295 ms` (`0` stuck spinners), `ROW_COUNTS_NOTE` verified, `11` PNGs `< 145 KB`.
+
+---
+
 ## `v1.1.0` — Shared Blockers, Deferred-Lines List & Monday Readiness Trend (`20 Dec 2026`)
 
 - **Shared Blockers (`ChaseListView.tsx`, `/api/actions`)**: Added a `"Shared blockers"` panel showing the Top 5 parts and Top 5 vendors holding back the most unique orders across chase actions (deduplicated order counts, units, INR value unlocked, and one-click `Action #R →` jump links).

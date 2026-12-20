@@ -114,6 +114,16 @@ export function TrustAndSuppliersView({
                 <div className="font-semibold tabular-nums">{dq.freshness?.inbox_export_date}</div>
               </div>
             </div>
+
+            {dq.row_counts?.note && (
+              <div
+                data-testid="row-counts-note"
+                className="surface-subtle rounded-xl border px-3.5 py-2.5 text-sm"
+                style={{ borderColor: "var(--border-hair)" }}
+              >
+                {dq.row_counts.note}
+              </div>
+            )}
           </div>
 
           {/* Model Card */}

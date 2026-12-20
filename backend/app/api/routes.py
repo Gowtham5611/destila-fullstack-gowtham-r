@@ -1484,6 +1484,11 @@ def _build_data_quality(db: Session, as_of_d: date, month_s: str) -> dict[str, A
     repo = AsOfRepository(db)
     res, _, _ = _get_eval(db, as_of_d, month_s, with_chase=False)
     issues = repo.get_data_quality_issues()
+    r_cnt = int(db.execute(text("SELECT COUNT(*) FROM receipts")).scalar_one() or 0)
+    qc_cnt = int(db.execute(text("SELECT COUNT(*) FROM quality_checks")).scalar_one() or 0)
+    r_diff = 2205 - r_cnt
+    qc_diff = 2181 - qc_cnt
+    diff_txt = f"{r_diff} fewer each" if r_diff == qc_diff else f"{r_diff} fewer deliveries, {qc_diff} fewer quality checks"
     return {
         "as_of": as_of_d.isoformat(),
         "month": month_s,
@@ -1492,6 +1497,18 @@ def _build_data_quality(db: Session, as_of_d: date, month_s: str) -> dict[str, A
             "snapshot_age_days": (as_of_d - res.snapshot_date).days if res.snapshot_date else None,
             "inbox_export_date": "2026-12-15",
             "actuals_end_date": "2026-12-14",
+        },
+        "row_counts": {
+            "pack_receipts": 2205,
+            "pack_quality_checks": 2181,
+            "receipts": r_cnt,
+            "quality_checks": qc_cnt,
+            "receipts_diff": r_diff,
+            "quality_checks_diff": qc_diff,
+            "note": (
+                f"Row counts: the pack's text says 2,205 deliveries and 2,181 quality checks; "
+                f"the CSV files contain {r_cnt:,} and {qc_cnt:,} ({diff_txt}). The app uses the files."
+            ),
         },
         "confidence": _confidence_badge(res).model_dump(),
         "issues": [
